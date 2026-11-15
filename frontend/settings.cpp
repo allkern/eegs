@@ -608,6 +608,8 @@ bool init(Instance* iris) {
     emu::clean_arcade_files(iris);
     emu::clean_tmp_files(iris);
 
+    log_apply_settings(iris);
+
     cli::boot(iris);
 
     return true;

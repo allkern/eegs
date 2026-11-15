@@ -116,7 +116,8 @@ static const Info rom0_table[] = {
     { "d3e81e95db25f5a86a7b7474550a2155", "5.0 04/15/10 J", "NTSC-J", "KDL-22PX300 (Sony Bravia TV)", 2 },
     { "cc4b9cea0fdb3d2506173668a2a88305", "?.? \?\?/\?\?/?? ?", "N/A", "Namco System 147", 8 },
     { "73d4ba0f0a6fb84a151b89fde468aa74", "?.? \?\?/\?\?/?? ?", "N/A", "Namco System 147B", 8 },
-    { "860c13259a548c7ff07b67157928b076", "?.? \?\?/\?\?/?? ?", "N/A", "Namco System 148", 9 }
+    { "860c13259a548c7ff07b67157928b076", "?.? \?\?/\?\?/?? ?", "N/A", "Namco System 148", 9 },
+    { "d79f06d6a7b7e163600af8a73aa944da", "DTV 1100 06/09/04", "NTSC-J", "WEGA HVX/QUALIA 005/006 (EEGS)", 13 }
 };
 
 const size_t rom0_table_size = sizeof(rom0_table) / sizeof(rom0_table[0]);

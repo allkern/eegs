@@ -59,6 +59,7 @@
 #include "s2x6/acram.hpp"
 #include "s2x6/accore.hpp"
 #include "s2x6/acuart.hpp"
+#include "wega/pif3.hpp"
 #include "logger.hpp"
 
 namespace iris::iop::bus {
@@ -97,6 +98,7 @@ struct Bus {
     s2x6::acram::Acram* s2x6_acram;
     s2x6::accore::Accore* s2x6_accore;
     s2x6::acuart::Acuart* s2x6_acuart;
+    wega::pif3::Pif3* wega_pif3;
 
     int disable_usb;
 

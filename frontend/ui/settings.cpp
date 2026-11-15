@@ -392,6 +392,7 @@ static const char* system_names[] = {
     "Namco System 148",
     "Namco System 246",
     "Namco System 256",
+    "Namco System Super 256",
     "WEGA HVX"
 };
 

@@ -3777,6 +3777,10 @@ static int64_t deci2_call(Ee* ee, uint32_t call, uint32_t param) {
 
             uint32_t length = bus_read32(ee, ee->deci2addr + 4);
             uint32_t packet = bus_read32(ee, ee->deci2addr + 16);
+            uint16_t protocol = bus_read16(ee, packet + 4);
+
+            if (protocol >= 0xe000)
+                return 1;
 
             // The packet leads with a 12 byte DECI2 header
             if (length > 0xc) {

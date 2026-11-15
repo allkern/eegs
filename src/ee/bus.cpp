@@ -196,6 +196,10 @@ uint64_t read8(void* udata, uint32_t addr) {
     sync_gs_register_read(bus, addr);
     MAP_REG_READ_NS(64, 0x12000000, 0x12001FFF, gs, gs); // Reuse 64-bit function
     MAP_REG_READ_NS(8, 0x1F801460, 0x1F80147F, dev9, dev9);
+
+    if (bus->wega_pif3 && addr >= wega::pif3::BASE && addr <= wega::pif3::END)
+        return wega::pif3::read8(bus->wega_pif3, addr);
+
     MAP_REG_READ_NS(8, 0x14000000, 0x1400FFFF, speed, speed);
 
     if ((addr >> 16) == 0x1f80) return 0;
@@ -231,6 +235,10 @@ uint64_t read16(void* udata, uint32_t addr) {
     MAP_MEM_READ_NS(16, 0x1E400000, 0x1E7FFFFF, bios, rom2);
     MAP_REG_READ_NS(16, 0x10000000, 0x10001FFF, timers, timers);
     MAP_REG_READ_NS(16, 0x1F801460, 0x1F80147F, dev9, dev9);
+
+    if (bus->wega_pif3 && addr >= wega::pif3::BASE && addr <= wega::pif3::END)
+        return wega::pif3::read16(bus->wega_pif3, addr);
+
     MAP_REG_READ_NS(16, 0x14000000, 0x1400FFFF, speed, speed);
 
     if (addr == 0x1a000010) return 0xffff;
@@ -321,6 +329,10 @@ uint64_t read32(void* udata, uint32_t addr) {
     MAP_MEM_READ_NS(32, 0x1E400000, 0x1E7FFFFF, bios, rom2);
     MAP_REG_READ_NS(32, 0x1F801600, 0x1F8016FF, usb, usb);
     MAP_REG_READ_NS(32, 0x1F801460, 0x1F80147F, dev9, dev9);
+
+    if (bus->wega_pif3 && addr >= wega::pif3::BASE && addr <= wega::pif3::END)
+        return wega::pif3::read32(bus->wega_pif3, addr);
+
     MAP_REG_READ_NS(32, 0x14000000, 0x1400FFFF, speed, speed);
 
     switch (addr) {
@@ -450,6 +462,13 @@ void write8(void* udata, uint32_t addr, uint64_t data) {
     MAP_MEM_WRITE_NS(8, 0x11008000, 0x1100FFFF, vu, vu1);
     MAP_REG_WRITE_NS(8, 0x1000F000, 0x1000F01F, intc, intc);
     MAP_REG_WRITE_NS(8, 0x1F801460, 0x1F80147F, dev9, dev9);
+
+    if (bus->wega_pif3 && addr >= wega::pif3::BASE && addr <= wega::pif3::END) {
+        wega::pif3::write8(bus->wega_pif3, addr, data);
+
+        return;
+    }
+
     MAP_REG_WRITE_NS(8, 0x14000000, 0x1400FFFF, speed, speed);
 
     if (addr >= 0x1C000000 && addr < 0x1C000000 + bus->iop_ram->size) {
@@ -490,6 +509,13 @@ void write16(void* udata, uint32_t addr, uint64_t data) {
     MAP_REG_WRITE_NS(16, 0x1000F000, 0x1000F01F, intc, intc);
     MAP_REG_WRITE_NS(16, 0x10000000, 0x10001FFF, timers, timers);
     MAP_REG_WRITE_NS(16, 0x1F801460, 0x1F80147F, dev9, dev9);
+
+    if (bus->wega_pif3 && addr >= wega::pif3::BASE && addr <= wega::pif3::END) {
+        wega::pif3::write16(bus->wega_pif3, addr, data);
+
+        return;
+    }
+
     MAP_REG_WRITE_NS(16, 0x14000000, 0x1400FFFF, speed, speed);
 
     if (addr >= 0x1C000000 && addr < 0x1C000000 + bus->iop_ram->size) {
@@ -545,6 +571,13 @@ void write32(void* udata, uint32_t addr, uint64_t data) {
     MAP_MEM_WRITE_NS(32, 0x11008000, 0x1100FFFF, vu, vu1);
     MAP_REG_WRITE_NS(32, 0x1F801600, 0x1F8016FF, usb, usb);
     MAP_REG_WRITE_NS(32, 0x1F801460, 0x1F80147F, dev9, dev9);
+
+    if (bus->wega_pif3 && addr >= wega::pif3::BASE && addr <= wega::pif3::END) {
+        wega::pif3::write32(bus->wega_pif3, addr, data);
+
+        return;
+    }
+
     MAP_REG_WRITE_NS(32, 0x14000000, 0x1400FFFF, speed, speed);
 
     if (addr >= 0x1C000000 && addr < 0x1C000000 + bus->iop_ram->size) {

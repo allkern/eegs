@@ -47,6 +47,7 @@
 #include "shared/dev9.hpp"
 #include "shared/speed.hpp"
 #include "shared/modchip.hpp"
+#include "wega/pif3.hpp"
 
 namespace iris::gs { struct Gs; }
 namespace iris::cdvd { struct Cdvd; }
@@ -81,6 +82,7 @@ struct Bus {
     dev9::Dev9* dev9;
     speed::Speed* speed;
     modchip::Modchip* modchip;
+    wega::pif3::Pif3* wega_pif3;
 
     // 0x2000 bytes per entry, so these cover the first 512 MB
     void* fastmem_r_table[0x10000];

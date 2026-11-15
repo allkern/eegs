@@ -430,6 +430,7 @@ void reset(Ps2* ps2) {
 
     if (ps2->s2x6_acjv) s2x6::acjv::reset(ps2->s2x6_acjv);
     if (ps2->s2x6_acuart) s2x6::acuart::reset(ps2->s2x6_acuart);
+    if (ps2->wega_pif3) wega::pif3::reset(ps2->wega_pif3);
 
     // Restore mode
     iop::dma::set_dev9_mode(ps2->iop_dma, iop_dev9_mode);
@@ -582,6 +583,8 @@ void destroy(Ps2* ps2) {
     if (ps2->s2x6_accore) { s2x6::accore::destroy(ps2->s2x6_accore); ps2->s2x6_accore = NULL; }
     if (ps2->s2x6_acuart) { s2x6::acuart::destroy(ps2->s2x6_acuart); ps2->s2x6_acuart = NULL; }
 
+    if (ps2->wega_pif3) { wega::pif3::destroy(ps2->wega_pif3); ps2->wega_pif3 = NULL; }
+
     delete ps2;
 }
 
@@ -628,6 +631,8 @@ void set_system(Ps2* ps2, int system) {
     if (ps2->s2x6_accore) { s2x6::accore::destroy(ps2->s2x6_accore); ps2->s2x6_accore = NULL; }
     if (ps2->s2x6_acuart) { s2x6::acuart::destroy(ps2->s2x6_acuart); ps2->s2x6_acuart = NULL; }
 
+    if (ps2->wega_pif3) { wega::pif3::destroy(ps2->wega_pif3); ps2->wega_pif3 = NULL; }
+
     ps2->iop_bus->s14x_nand = NULL;
     ps2->iop_bus->s14x_syscon = NULL;
     ps2->iop_bus->s14x_sram = NULL;
@@ -638,6 +643,8 @@ void set_system(Ps2* ps2, int system) {
     ps2->iop_bus->s2x6_acram = NULL;
     ps2->iop_bus->s2x6_accore = NULL;
     ps2->iop_bus->s2x6_acuart = NULL;
+    ps2->iop_bus->wega_pif3 = NULL;
+    ps2->ee_bus->wega_pif3 = NULL;
 
     switch (system) {
         case AUTO: {
@@ -775,6 +782,17 @@ void set_system(Ps2* ps2, int system) {
             iop::dma::set_dev9_mode(ps2->iop_dma, iop::dma::DEV9_MODE_ACATA);
 
             speed::set_flash_enabled(ps2->speed, 1);
+        } break;
+
+        case WEGA_HVX: {
+            ee_ram_size = ram::Size::_64MB;
+            iop_ram_size = ram::Size::_8MB;
+            mechacon_model = cdvd::MECHACON_DRAGON;
+
+            ps2->wega_pif3 = wega::pif3::create(ps2->logger);
+
+            ps2->iop_bus->wega_pif3 = ps2->wega_pif3;
+            ps2->ee_bus->wega_pif3 = ps2->wega_pif3;
         } break;
 
         default: {

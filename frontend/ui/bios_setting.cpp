@@ -46,11 +46,16 @@ static int is_valid(const char* path) {
 
     fseek(f, 0, SEEK_SET);
 
-    uint8_t* buf = new uint8_t[size];
+    size_t capacity = 0x400000;
+
+    while (capacity < size)
+        capacity *= 2;
+
+    uint8_t* buf = new uint8_t[capacity]();
 
     fread(buf, 1, size, f);
 
-    int valid = rom::is_valid(rom::Type::ROM0, buf, size);
+    int valid = rom::is_valid(rom::Type::ROM0, buf, capacity);
 
     fclose(f);
 

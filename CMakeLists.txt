@@ -437,6 +437,7 @@ target_sources(iris PRIVATE
     src/s2x6/acram.cpp
     src/s2x6/accore.cpp
     src/s2x6/acuart.cpp
+    src/wega/pif3.cpp
     src/kp2/p2io.cpp
     src/kp2/acio.cpp
     src/kp2/icca.cpp
