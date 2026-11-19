@@ -1930,7 +1930,18 @@ void handle_sif1_transfer(Dmac* dmac) {
     //     iris_debug(dmac, "WARNING!!! SIF FIFO not empty");
     // }
 
-    do {
+    Channel* c = &dmac->channels[SIF1];
+
+    if (((c->chcr >> 2) & 3) == 0) {
+        while (c->qwc) {
+            sif::fifo_write(dmac->hw.sif->sif1, read_qword(dmac, c->madr));
+
+            c->madr += 16;
+            c->qwc--;
+
+            qwords++;
+        }
+    } else do {
         uint128_t tag = read_qword(dmac, dmac->channels[SIF1].tadr);
 
         process_source_tag(dmac, &dmac->channels[SIF1], tag);
