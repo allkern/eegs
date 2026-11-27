@@ -378,6 +378,8 @@ static const Option g_options[] = {
         [](Instance* i, const Value& v) { set(i, i->timescale, std::clamp((int)v.integer, 1, 16)); } },
     { "skip-fmv", 0, FLAG, nullptr, "Skip full motion videos",
         [](Instance* i, const Value& v) { set(i, i->skip_fmv, v.flag); } },
+    { "mmu", 0, FLAG, nullptr, "Emulate the EE MMU",
+        [](Instance* i, const Value& v) { set(i, i->emulate_mmu, v.flag); } },
     { "mac", 0, TEXT, "ADDR", "SMAP MAC address, e.g. 00:04:1F:82:30:31",
         [](Instance* i, const Value& v) {
             uint8_t mac[6];

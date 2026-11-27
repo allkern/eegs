@@ -557,7 +557,305 @@ static inline void bus_write128(Ee* ee, uint32_t addr, uint128_t data) {
     ee->bus.write128(ee->bus.udata, phys, data);
 }
 #else
+enum : int {
+    MMU_OK = 0,
+    MMU_SPR = 1,
+    MMU_FAULT = -1
+};
+
+inline constexpr uint32_t MMU_PAGES = VIRT_SIZE / MIN_PAGESIZE;
+inline constexpr uint32_t MMU_PHYS_LIMIT = 0x20000000;
+inline constexpr uint64_t MMU_FAULT_LOG_LIMIT = 64;
+
+static inline bool mmu_unmapped_segment(uint32_t virt) {
+    uint32_t segment = virt & 0xe0000000;
+
+    // KSEG0/1 are directly mapped
+    return segment == 0x80000000 || segment == 0xa0000000;
+}
+
+static inline int mmu_translate(Ee* ee, uint32_t virt, uint32_t* phys, bool write) {
+    if (mmu_unmapped_segment(virt)) {
+        *phys = virt & 0x1fffffff;
+
+        return MMU_OK;
+    }
+
+    uint32_t pte = ee->mmu_pte[virt >> 12];
+
+    if (!(pte & PTE_PRESENT)) {
+        if ((virt & 0xffffc000) == 0x70000000) {
+            *phys = virt & 0x3fff;
+
+            return MMU_SPR;
+        }
+
+        *phys = 0;
+
+        return MMU_FAULT;
+    }
+
+    uint32_t needed = write ? (PTE_VALID | PTE_DIRTY) : PTE_VALID;
+
+    if ((pte & needed) != needed) {
+        *phys = 0;
+
+        return MMU_FAULT;
+    }
+
+    if (pte & PTE_SPR) {
+        *phys = virt & 0x3fff;
+
+        return MMU_SPR;
+    }
+
+    uint32_t frame = pte & PTE_FRAME_MASK;
+
+    if (frame >= MMU_PHYS_LIMIT) {
+        *phys = 0;
+
+        return MMU_FAULT;
+    }
+
+    *phys = frame | (virt & 0xfff);
+
+    return MMU_OK;
+}
+
+static inline bool mmu_entry_range(const VtlbEntry* e, uint32_t* first, uint32_t* count) {
+    if (e->s) {
+        *first = (e->vpn2 >> 12) & ~3u;
+        *count = 4;
+    } else {
+        *first = (e->vpn2 & ~e->mask) >> 12;
+        *count = ((e->mask >> 13) + 1) * 2;
+    }
+
+    return (uint64_t)*first + *count <= MMU_PAGES;
+}
+
+static inline uint32_t mmu_entry_pte(Ee* ee, const VtlbEntry* e, uint32_t page, uint32_t count) {
+    uint32_t half = count / 2;
+
+    bool odd = !e->s && page >= half;
+
+    int valid = odd ? e->v1 : e->v0;
+    int dirty = odd ? e->d1 : e->d0;
+
+    uint32_t owner = (uint32_t)(e - ee->vtlb) << PTE_OWNER_SHIFT;
+    uint32_t pte = owner | PTE_PRESENT;
+
+    if (valid) {
+        pte |= PTE_VALID;
+    }
+
+    if (dirty) {
+        pte |= PTE_DIRTY;
+    }
+
+    if (e->s) {
+        return pte | PTE_SPR;
+    }
+
+    uint32_t frame = odd ? e->pfn1 + (page - half) * MIN_PAGESIZE : e->pfn0 + page * MIN_PAGESIZE;
+
+    return pte | (frame & PTE_FRAME_MASK);
+}
+
+static inline bool mmu_code_page(Ee* ee, uint32_t vpn) {
+    return (ee->mmu_code_pages[vpn >> 6] >> (vpn & 63)) & 1;
+}
+
+static inline void mmu_mark_code_page(Ee* ee, uint32_t virt) {
+    uint32_t vpn = virt >> 12;
+
+    ee->mmu_code_pages[vpn >> 6] |= 1ull << (vpn & 63);
+}
+
+static void mmu_pages_changed(Ee* ee, uint32_t first, uint32_t count) {
+    if (ee->vfast_r) {
+        memset(ee->vfast_r + first, 0, count * sizeof(void*));
+    }
+
+    if (ee->vfast_w) {
+        memset(ee->vfast_w + first, 0, count * sizeof(void*));
+    }
+
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t vpn = first + i;
+        bool code = (ee->mmu_code_pages[vpn >> 6] >> (vpn & 63)) & 1;
+
+        if (code) {
+            ee->block_lut_gen++;
+
+            return;
+        }
+    }
+}
+
+static void mmu_install(Ee* ee, const VtlbEntry* e, bool only_absent) {
+    uint32_t first;
+    uint32_t count;
+
+    if (!mmu_entry_range(e, &first, &count)) {
+        return;
+    }
+
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t vpn = first + i;
+
+        if (mmu_unmapped_segment(vpn << 12)) {
+            continue;
+        }
+
+        if (only_absent && (ee->mmu_pte[vpn] & PTE_PRESENT)) {
+            continue;
+        }
+
+        ee->mmu_pte[vpn] = mmu_entry_pte(ee, e, i, count);
+    }
+
+    mmu_pages_changed(ee, first, count);
+}
+
+static void mmu_map(Ee* ee, VtlbEntry* e) {
+    if (e->mapped) {
+        return;
+    }
+
+    if (!e->g && e->asid != ee->mmu_asid) {
+        return;
+    }
+
+    uint32_t first;
+    uint32_t count;
+
+    if (!mmu_entry_range(e, &first, &count)) {
+        return;
+    }
+
+    mmu_install(ee, e, false);
+
+    e->mapped = 1;
+}
+
+static void mmu_unmap(Ee* ee, VtlbEntry* e) {
+    if (!e->mapped) {
+        return;
+    }
+
+    e->mapped = 0;
+
+    uint32_t first;
+    uint32_t count;
+
+    if (!mmu_entry_range(e, &first, &count)) {
+        return;
+    }
+
+    uint32_t owner = (uint32_t)(e - ee->vtlb) << PTE_OWNER_SHIFT;
+
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t pte = ee->mmu_pte[first + i];
+
+        if ((pte & PTE_PRESENT) && (pte & PTE_OWNER_MASK) == owner) {
+            ee->mmu_pte[first + i] = 0;
+        }
+    }
+
+    mmu_pages_changed(ee, first, count);
+
+    for (VtlbEntry& other : ee->vtlb) {
+        if (!other.mapped) {
+            continue;
+        }
+
+        uint32_t other_first;
+        uint32_t other_count;
+
+        if (!mmu_entry_range(&other, &other_first, &other_count)) {
+            continue;
+        }
+
+        if (other_first >= first + count || first >= other_first + other_count) {
+            continue;
+        }
+
+        mmu_install(ee, &other, true);
+    }
+}
+
+static void mmu_set_asid(Ee* ee, int asid) {
+    if (asid == ee->mmu_asid) {
+        return;
+    }
+
+    for (VtlbEntry& e : ee->vtlb) {
+        if (!e.g) {
+            mmu_unmap(ee, &e);
+        }
+    }
+
+    ee->mmu_asid = asid;
+
+    for (VtlbEntry& e : ee->vtlb) {
+        if (!e.g) {
+            mmu_map(ee, &e);
+        }
+    }
+}
+
+static void mmu_write_entryhi(Ee* ee, uint32_t value) {
+    ee->entryhi = value;
+
+    mmu_set_asid(ee, value & 0xff);
+}
+
+static inline bool tlb_entry_has_valid_page(const VtlbEntry* e) {
+    return e->v0 || e->v1;
+}
+
+static void mmu_rebuild(Ee* ee) {
+    memset(ee->mmu_pte, 0, MMU_PAGES * sizeof(uint32_t));
+    memset(ee->mmu_code_pages, 0, (MMU_PAGES / 64) * sizeof(uint64_t));
+
+    ee->mmu_asid = ee->entryhi & 0xff;
+
+    for (VtlbEntry& e : ee->vtlb) {
+        e.mapped = 0;
+    }
+
+    for (VtlbEntry& e : ee->vtlb) {
+        if (!tlb_entry_has_valid_page(&e)) {
+            mmu_map(ee, &e);
+        }
+    }
+
+    for (VtlbEntry& e : ee->vtlb) {
+        if (tlb_entry_has_valid_page(&e)) {
+            mmu_map(ee, &e);
+        }
+    }
+}
+
+static void mmu_report_fault(Ee* ee, uint32_t virt, bool write) {
+    if (ee->mmu_faults++ >= MMU_FAULT_LOG_LIMIT) {
+        return;
+    }
+
+    // iris_warning(ee, "MMU: Dropped {} at {:08x} (pc near {:08x}, asid={:02x})",
+    //     write ? "store" : "load",
+    //     virt,
+    //     ee->pc,
+    //     ee->mmu_asid
+    // );
+}
+
 static inline int translate_virt(Ee* ee, uint32_t virt, uint32_t* phys) {
+    if (ee->mmu) {
+        return mmu_translate(ee, virt, phys, false);
+    }
+
     int seg = get_segment(virt);
 
     // Assume we're in kernel mode
@@ -609,6 +907,10 @@ void purge_cache(Ee* ee) {
     ee->last_block_ptr = nullptr;
 
     ee->block_lut_gen++;
+
+    if (ee->mmu_code_pages) {
+        memset(ee->mmu_code_pages, 0, (MMU_PAGES / 64) * sizeof(uint64_t));
+    }
 }
 
 static inline bool is_executable_region(uint32_t addr) {
@@ -719,8 +1021,100 @@ static void idle_trace_access(Ee* ee, uint32_t addr, uint32_t phys, uint32_t byt
     ep.trace_failed = true;
 }
 
+#define MMU_READ_FUNC(b)                                                   \
+    static uint64_t mmu_read ## b(Ee* ee, uint32_t addr) {                 \
+        uint32_t phys;                                                     \
+        int result = mmu_translate(ee, addr, &phys, false);                \
+        if (result == MMU_FAULT) {                                         \
+            mmu_report_fault(ee, addr, false);                             \
+            return 0;                                                      \
+        }                                                                  \
+        if (result == MMU_SPR) {                                           \
+            return ram::read ## b(ee->spr, phys);                          \
+        }                                                                  \
+        if (phys == 0x1000f000) {                                          \
+            ee->intc_reads++;                                              \
+        }                                                                  \
+        if (phys == 0x12001000) {                                          \
+            return csr_spin_read ## b(ee, phys);                           \
+        }                                                                  \
+        return ee->bus.read ## b(ee->bus.udata, phys);                     \
+    }
+
+#define MMU_WRITE_FUNC(b)                                                  \
+    static void mmu_write ## b(Ee* ee, uint32_t addr, uint64_t data) {     \
+        uint32_t phys;                                                     \
+        int result = mmu_translate(ee, addr, &phys, true);                 \
+        if (result == MMU_FAULT) {                                         \
+            mmu_report_fault(ee, addr, true);                              \
+            return;                                                        \
+        }                                                                  \
+        if (result == MMU_SPR) {                                           \
+            ram::write ## b(ee->spr, phys, data);                          \
+            return;                                                        \
+        }                                                                  \
+        invalidate_page(ee, phys);                                         \
+        ee->bus.write ## b(ee->bus.udata, phys, data);                     \
+    }
+
+MMU_READ_FUNC(8)
+MMU_READ_FUNC(16)
+MMU_READ_FUNC(32)
+MMU_READ_FUNC(64)
+
+MMU_WRITE_FUNC(8)
+MMU_WRITE_FUNC(16)
+MMU_WRITE_FUNC(32)
+MMU_WRITE_FUNC(64)
+
+#undef MMU_READ_FUNC
+#undef MMU_WRITE_FUNC
+
+static uint128_t mmu_read128(Ee* ee, uint32_t addr) {
+    uint32_t phys;
+
+    int result = mmu_translate(ee, addr, &phys, false);
+
+    if (result == MMU_FAULT) {
+        mmu_report_fault(ee, addr, false);
+
+        return { 0 };
+    }
+
+    if (result == MMU_SPR) {
+        return ram::read128(ee->spr, phys & 0x3ff0);
+    }
+
+    return ee->bus.read128(ee->bus.udata, phys);
+}
+
+static void mmu_write128(Ee* ee, uint32_t addr, uint128_t data) {
+    uint32_t phys;
+
+    int result = mmu_translate(ee, addr, &phys, true);
+
+    if (result == MMU_FAULT) {
+        mmu_report_fault(ee, addr, true);
+
+        return;
+    }
+
+    if (result == MMU_SPR) {
+        ram::write128(ee->spr, phys & 0x3ff0, data);
+
+        return;
+    }
+
+    invalidate_page(ee, phys);
+
+    ee->bus.write128(ee->bus.udata, phys, data);
+}
+
 #define BUS_READ_FUNC(b)                                                       \
     static inline uint64_t bus_read ## b(Ee* ee, uint32_t addr) { \
+        if (ee->mmu) {                                                         \
+            return mmu_read ## b(ee, addr);                                    \
+        }                                                                      \
         if ((addr & 0xf0000000) == 0x70000000) {                               \
             if (ee->wait_loop.tracing) idle_trace_access(ee, addr, 0, b / 8, false); \
             return ram::read ## b(ee->spr, addr & 0x3fff);                  \
@@ -735,6 +1129,10 @@ static void idle_trace_access(Ee* ee, uint32_t addr, uint32_t phys, uint32_t byt
 
 #define BUS_WRITE_FUNC(b)                                                                  \
     static inline void bus_write ## b(Ee* ee, uint32_t addr, uint64_t data) { \
+        if (ee->mmu) {                                                                     \
+            mmu_write ## b(ee, addr, data);                                                \
+            return;                                                                        \
+        }                                                                                  \
         if ((addr & 0xf0000000) == 0x70000000) {                                           \
             if (ee->wait_loop.tracing) idle_trace_access(ee, addr, 0, b / 8, true);          \
             ram::write ## b(ee->spr, addr & 0x3fff, data); return;                         \
@@ -752,6 +1150,10 @@ BUS_READ_FUNC(32)
 BUS_READ_FUNC(64)
 
 static inline uint128_t bus_read128(Ee* ee, uint32_t addr) {
+    if (ee->mmu) {
+        return mmu_read128(ee, addr);
+    }
+
     if ((addr & 0xf0000000) == 0x70000000) {
         if (ee->wait_loop.tracing) idle_trace_access(ee, addr & ~0xfu, 0, 16, false);
 
@@ -779,6 +1181,12 @@ BUS_WRITE_FUNC(32)
 BUS_WRITE_FUNC(64)
 
 void bus_write128(Ee* ee, uint32_t addr, uint128_t data) {
+    if (ee->mmu) {
+        mmu_write128(ee, addr, data);
+
+        return;
+    }
+
     if ((addr & 0xf0000000) == 0x70000000) {
         if (ee->wait_loop.tracing) idle_trace_access(ee, addr & ~0xfu, 0, 16, true);
 
@@ -813,7 +1221,57 @@ static void jit_write128(Ee* ee, uint32_t addr, const uint128_t* in) {
 #define FOLD_NO_PHYS 0xffffffffu
 #define VFAST_SPR_PAGE 0xffffffffu
 
+static inline void* fastmem_page_base(Ee* ee, uint32_t phys, int write) {
+    ee::bus::Bus* bus = (ee::bus::Bus*)ee->bus.udata;
+
+    if (!bus) {
+        return nullptr;
+    }
+
+    void* ptr = write ? bus->fastmem_w_table[phys >> 13] : bus->fastmem_r_table[phys >> 13];
+
+    if (!ptr) {
+        return nullptr;
+    }
+
+    return (uint8_t*)ptr + (phys & 0x1000);
+}
+
+static inline void* mmu_vfast_page_base(Ee* ee, uint32_t vaddr, int write, uint32_t* out_phys_page) {
+    uint32_t phys;
+
+    int result = mmu_translate(ee, vaddr, &phys, write);
+
+    if (result == MMU_FAULT) {
+        return nullptr;
+    }
+
+    if (result == MMU_SPR) {
+        *out_phys_page = VFAST_SPR_PAGE;
+
+        return ee->spr->buf + (phys & ~0xfffu);
+    }
+
+    if (phys >= MMU_PHYS_LIMIT) {
+        return nullptr;
+    }
+
+    void* base = fastmem_page_base(ee, phys, write);
+
+    if (!base) {
+        return nullptr;
+    }
+
+    *out_phys_page = phys >> 12;
+
+    return base;
+}
+
 static inline void* vfast_page_base(Ee* ee, uint32_t vaddr, int write, uint32_t* out_phys_page) {
+    if (ee->mmu) {
+        return mmu_vfast_page_base(ee, vaddr, write, out_phys_page);
+    }
+
     if ((vaddr & 0xf0000000) == 0x70000000) {
         *out_phys_page = VFAST_SPR_PAGE;
 
@@ -855,6 +1313,10 @@ static inline void* vfast_page_base(Ee* ee, uint32_t vaddr, int write, uint32_t*
 static void* fold_host_ptr(Ee* ee, uint32_t vaddr, int bytes, bool write, uint32_t* out_phys) {
     if (((vaddr & 0xfff) + bytes) > 0x1000)
         return nullptr;
+
+    if (ee->mmu && !mmu_unmapped_segment(vaddr)) {
+        return nullptr;
+    }
 
     uint32_t pp;
 
@@ -1098,6 +1560,10 @@ static inline void set_pc(Ee* ee, uint32_t addr) {
 }
 
 static inline void note_wait_loop_exception(Ee* ee, uint32_t cause) {
+    if (ee->mmu) {
+        return;
+    }
+
     WaitLoop& ep = ee->wait_loop;
 
     if (ep.tracing || ep.replaying)
@@ -2010,6 +2476,8 @@ static inline void i_mtc0(Ee* ee, const Instruction& i) {
 
     if (d == 25) {
         write_perf_counter(ee, i.opcode & 7, RT32);
+    } else if (d == 10 && ee->mmu) {
+        mmu_write_entryhi(ee, RT32);
     } else if (d == 4) {
         ee->cop0_r[4] &= 0x7ffff0;
         ee->cop0_r[4] |= (RT32 & 0xff800000);
@@ -3941,7 +4409,76 @@ static inline void i_tgeiu(Ee* ee, const Instruction& i) {
 static inline void i_tgeu(Ee* ee, const Instruction& i) {
     if (RS >= RT) exception_level1(ee, CAUSE_EXC1_TR);
 }
+static inline void tlb_fill_entry(Ee* ee, VtlbEntry* entry) {
+    entry->asid = ee->entryhi & 0xff;
+    entry->pfn0 = (ee->entrylo0 & 0x3ffffc0) << 6;
+    entry->pfn1 = (ee->entrylo1 & 0x3ffffc0) << 6;
+    entry->mask = ee->pagemask & 0x1ffe000;
+    entry->vpn2 = ee->entryhi & 0xffffe000;
+    entry->v0 = (ee->entrylo0 >> 1) & 1;
+    entry->d0 = (ee->entrylo0 >> 2) & 1;
+    entry->c0 = (ee->entrylo0 >> 3) & 7;
+    entry->v1 = (ee->entrylo1 >> 1) & 1;
+    entry->d1 = (ee->entrylo1 >> 2) & 1;
+    entry->c1 = (ee->entrylo1 >> 3) & 7;
+    entry->s = (ee->entrylo0 >> 31) & 1;
+    entry->g = (ee->entrylo0 & 1) && (ee->entrylo1 & 1);
+}
+
+static inline int mmu_indexed_entry(Ee* ee) {
+    return (ee->index & 0x3f) % 48;
+}
+
+static inline int mmu_random_entry(Ee* ee) {
+    int wired = ee->wired & 0x3f;
+
+    if (wired > 47) {
+        wired = 47;
+    }
+
+    return wired + (int)(ee->count % (uint32_t)(48 - wired));
+}
+
+static void mmu_probe(Ee* ee) {
+    uint32_t vpn2 = ee->entryhi & 0xffffe000;
+    int asid = ee->entryhi & 0xff;
+
+    for (int n = 0; n < 48; n++) {
+        const VtlbEntry& e = ee->vtlb[n];
+
+        uint32_t compare = ~(e.mask | 0x1fff);
+
+        if ((vpn2 & compare) != (e.vpn2 & compare)) {
+            continue;
+        }
+
+        if (!e.g && e.asid != asid) {
+            continue;
+        }
+
+        ee->index = n;
+
+        return;
+    }
+
+    ee->index = 0x80000000;
+}
+
+static void mmu_write_entry(Ee* ee, VtlbEntry* entry) {
+    mmu_unmap(ee, entry);
+    tlb_fill_entry(ee, entry);
+    mmu_map(ee, entry);
+
+    profile::count(profile::EE_TLB_WRITES);
+}
+
 static inline void i_tlbp(Ee* ee, const Instruction& i) {
+    if (ee->mmu) {
+        mmu_probe(ee);
+
+        return;
+    }
+
     int index = ee->index & 0x3f;
 
     VtlbEntry* entry = &ee->vtlb[index];
@@ -3955,17 +4492,25 @@ static inline void i_tlbp(Ee* ee, const Instruction& i) {
 static inline void i_tlbr(Ee* ee, const Instruction& i) {
     int index = ee->index & 0x3f;
 
+    if (ee->mmu) {
+        index = mmu_indexed_entry(ee);
+    }
+
     VtlbEntry* entry = &ee->vtlb[index];
 
     ee->entryhi = entry->vpn2 | entry->asid;
     ee->entrylo0 = (entry->pfn0 >> 6) | (entry->v0 << 1) | (entry->d0 << 2) | (entry->c0 << 3) | (entry->s << 31) | (entry->g);
     ee->entrylo1 = (entry->pfn1 >> 6) | (entry->v1 << 1) | (entry->d1 << 2) | (entry->c1 << 3) | (entry->s << 31) | (entry->g);
     ee->pagemask = entry->mask;
+
+    if (ee->mmu) {
+        mmu_set_asid(ee, entry->asid);
+    }
 }
-static inline void write_pagetable(Ee* ee, const VtlbEntry* entry) {
+static inline void legacy_map(Ee* ee, const VtlbEntry* entry, uint32_t pagemask) {
     uint32_t pagecount;
 
-    switch ((ee->pagemask >> 13) & 0xfff) {
+    switch ((pagemask >> 13) & 0xfff) {
         case 0x000: { pagecount = 1 << 0; } break;
         case 0x003: { pagecount = 1 << 2; } break;
         case 0x00f: { pagecount = 1 << 4; } break;
@@ -3973,6 +4518,7 @@ static inline void write_pagetable(Ee* ee, const VtlbEntry* entry) {
         case 0x0ff: { pagecount = 1 << 8; } break;
         case 0x3ff: { pagecount = 1 << 10; } break;
         case 0xfff: { pagecount = 1 << 12; } break;
+        default: { pagecount = 1; } break;
     }
 
     uint32_t vpn0 = entry->vpn2 / MIN_PAGESIZE;
@@ -3992,76 +4538,91 @@ static inline void write_pagetable(Ee* ee, const VtlbEntry* entry) {
         ee->pagetable[vpn1+i].spr = entry->s;
         ee->pagetable[vpn1+i].global = entry->g;
     }
+}
+static inline void write_pagetable(Ee* ee, const VtlbEntry* entry) {
+    legacy_map(ee, entry, ee->pagemask);
 
     profile::count(profile::EE_TLB_WRITES);
 
     flush_cache(ee);
 }
+static void legacy_rebuild(Ee* ee) {
+    memset(ee->pagetable, 0, sizeof(ee->pagetable));
+
+    for (const VtlbEntry& e : ee->vtlb) {
+        if (!tlb_entry_has_valid_page(&e)) {
+            legacy_map(ee, &e, e.mask);
+        }
+    }
+
+    for (const VtlbEntry& e : ee->vtlb) {
+        if (tlb_entry_has_valid_page(&e)) {
+            legacy_map(ee, &e, e.mask);
+        }
+    }
+}
 static inline void i_tlbwi(Ee* ee, const Instruction& i) {
+    if (ee->mmu) {
+        mmu_write_entry(ee, &ee->vtlb[mmu_indexed_entry(ee)]);
+
+        return;
+    }
+
     VtlbEntry* entry = &ee->vtlb[ee->index & 0x3f];
 
-    entry->asid = ee->entryhi & 0xff;
-    entry->pfn0 = (ee->entrylo0 & 0x3ffffc0) << 6;
-    entry->pfn1 = (ee->entrylo1 & 0x3ffffc0) << 6;
-    entry->mask = ee->pagemask & 0x1ffe000;
-    entry->vpn2 = ee->entryhi & 0xffffe000;
-    entry->v0 = (ee->entrylo0 >> 1) & 1;
-    entry->d0 = (ee->entrylo0 >> 2) & 1;
-    entry->c0 = (ee->entrylo0 >> 3) & 7;
-    entry->v1 = (ee->entrylo1 >> 1) & 1;
-    entry->d1 = (ee->entrylo1 >> 2) & 1;
-    entry->c1 = (ee->entrylo1 >> 3) & 7;
-    entry->s = (ee->entrylo0 >> 31) & 1;
-    entry->g = (ee->entrylo0 & 1) && (ee->entrylo1 & 1);
+    tlb_fill_entry(ee, entry);
 
     write_pagetable(ee, entry);
-
-    // iris_debug(ee, "Index={} vpn2={:08x} even={pfn={:08x} v={} d={}} odd={pfn={:08x} v={} d={}} mask={:08x} s={} g={}", //     ee->index,
-    //     entry->vpn2,
-    //     entry->pfn0,
-    //     entry->v0,
-    //     entry->d0,
-    //     entry->pfn1,
-    //     entry->v1,
-    //     entry->d1,
-    //     entry->mask,
-    //     entry->s,
-    //     entry->g
-    //);
 }
 static inline void i_tlbwr(Ee* ee, const Instruction& i) {
+    if (ee->mmu) {
+        mmu_write_entry(ee, &ee->vtlb[mmu_random_entry(ee)]);
+
+        return;
+    }
+
     int index = (ee->count % (48 - ee->wired)) + ee->wired;
 
     VtlbEntry* entry = &ee->vtlb[index];
 
-    entry->asid = ee->entryhi & 0xff;
-    entry->pfn0 = (ee->entrylo0 & 0x3ffffc0) << 6;
-    entry->pfn1 = (ee->entrylo1 & 0x3ffffc0) << 6;
-    entry->mask = ee->pagemask & 0x1ffe000;
-    entry->vpn2 = ee->entryhi & 0xffffe000;
-    entry->v0 = (ee->entrylo0 >> 1) & 1;
-    entry->d0 = (ee->entrylo0 >> 2) & 1;
-    entry->c0 = (ee->entrylo0 >> 3) & 7;
-    entry->v1 = (ee->entrylo1 >> 1) & 1;
-    entry->d1 = (ee->entrylo1 >> 2) & 1;
-    entry->c1 = (ee->entrylo1 >> 3) & 7;
-    entry->s = (ee->entrylo0 >> 31) & 1;
-    entry->g = (ee->entrylo0 & 1) && (ee->entrylo1 & 1);
+    tlb_fill_entry(ee, entry);
 
     write_pagetable(ee, entry);
+}
+static void apply_mmu_request(Ee* ee) {
+    if (ee->mmu_requested == ee->mmu) {
+        return;
+    }
 
-    // iris_debug(ee, "tlbwr Index={} vpn2={:08x} even={pfn={:08x} v={} d={}} odd={pfn={:08x} v={} d={}} mask={:08x} s={} g={}", //     index,
-    //     entry->vpn2,
-    //     entry->pfn0,
-    //     entry->v0,
-    //     entry->d0,
-    //     entry->pfn1,
-    //     entry->v1,
-    //     entry->d1,
-    //     entry->mask,
-    //     entry->s,
-    //     entry->g
-    //);
+    if (ee->mmu_requested) {
+        if (!ee->mmu_pte) {
+            ee->mmu_pte = (uint32_t*)calloc(MMU_PAGES, sizeof(uint32_t));
+        }
+
+        if (!ee->mmu_code_pages) {
+            ee->mmu_code_pages = (uint64_t*)calloc(MMU_PAGES / 64, sizeof(uint64_t));
+        }
+
+        ee->mmu = true;
+
+        mmu_rebuild(ee);
+    } else {
+        ee->mmu = false;
+
+        legacy_rebuild(ee);
+    }
+
+    vfast_clear(ee);
+
+    iris_info(ee, "MMU emulation {}", ee->mmu ? "enabled" : "disabled");
+}
+static void mmu_reset(Ee* ee) {
+    memset(ee->vtlb, 0, sizeof(ee->vtlb));
+    memset(ee->mmu_pte, 0, MMU_PAGES * sizeof(uint32_t));
+    memset(ee->mmu_code_pages, 0, (MMU_PAGES / 64) * sizeof(uint64_t));
+
+    ee->mmu_asid = 0;
+    ee->mmu_faults = 0;
 }
 static inline void i_tlt(Ee* ee, const Instruction& i) {
     if ((int64_t)RS < (int64_t)RT) exception_level1(ee, CAUSE_EXC1_TR);
@@ -4311,6 +4872,12 @@ void reset(Ee* ee) {
 
     ee->inline_calls = !inline_env || strcmp(inline_env, "0") != 0;
 
+    apply_mmu_request(ee);
+
+    if (ee->mmu) {
+        mmu_reset(ee);
+    }
+
     purge_cache(ee);
 
     ee->rt.reset(asmjit::ResetPolicy::kHard);
@@ -4340,6 +4907,8 @@ void destroy(Ee* ee) {
     free(ee->vfast_r);
     free(ee->vfast_w);
     free(ee->vfast_w_page);
+    free(ee->mmu_pte);
+    free(ee->mmu_code_pages);
 
     delete ee->bc;
     delete ee->jit_logger;
@@ -4930,6 +5499,12 @@ static inline bool try_inline_call(Ee* ee, SubBlock& sb, int* max_cycles, std::v
     uint32_t ret = sb.end_pc + 8;
     uint32_t target = (ret & 0xf0000000) | (jal.i26 << 2);
 
+
+
+    if (ee->mmu && !mmu_unmapped_segment(target) && (target >> 12) != (sb.end_pc >> 12)) {
+        return false;
+    }
+
     uint32_t slot = bus_read32(ee, sb.end_pc + 4);
 
     Instruction slot_i = decode(slot);
@@ -5005,7 +5580,14 @@ static inline SubBlock decode_sub_block(Ee* ee, uint32_t pc, int max_cycles, std
 
     bool delay_slot = false;
 
+    bool bound_to_page = ee->mmu && !mmu_unmapped_segment(pc);
+    uint32_t page_base = pc & ~(uint32_t)(MIN_PAGESIZE - 1);
+
     while (max_cycles) {
+        if (bound_to_page && !delay_slot && sb.end_pc - page_base >= MIN_PAGESIZE) {
+            break;
+        }
+
         if (ee->breakpoint_count && !delay_slot && sb.end_pc != sb.start_pc && has_breakpoint(ee, sb.end_pc))
             break;
 
@@ -5188,6 +5770,10 @@ static inline Block* cache_block(Ee* ee, int max_cycles) {
     }
 
     Block& block = ee->block_cache[page].blocks[offset];
+
+    if (ee->mmu && block.cycles && block.start_pc != ee->pc) {
+        ee->block_lut_gen++;
+    }
 
     if (block.region_interior) {
         profile::count(profile::EE_COMPILES_AT_REGION_INTERIOR);
@@ -5417,6 +6003,16 @@ static inline Block* find_block(Ee* ee, uint32_t pc) {
 
     if (!block.cycles) {
         return nullptr;
+    }
+
+    if (ee->mmu) {
+        if (block.start_pc != pc) {
+            return nullptr;
+        }
+
+        if (!mmu_unmapped_segment(pc)) {
+            mmu_mark_code_page(ee, pc);
+        }
     }
 
     lut.pc = pc;
@@ -6381,6 +6977,15 @@ void compile_block(Ee* ee, Block* block) {
                         inv->set_arg(0, ee->state_ptr);
                         inv->set_arg(1, Imm((int32_t)(i.opcode & 7)));
                         inv->set_arg(2, rt.reg.r32());
+                    } else if (i.rd.r == 10 && ee->mmu) {
+                        InvokeNode* inv = jit_invoke(
+                            uc,
+                            (uintptr_t)mmu_write_entryhi,
+                            FuncSignature::build<void, Ee*, uint32_t>()
+                        );
+
+                        inv->set_arg(0, ee->state_ptr);
+                        inv->set_arg(1, rt.reg.r32());
                     } else {
                         uc.store_u32(EE(cop0_r[i.rd.r]), rt.reg);
                     }
@@ -9760,7 +10365,7 @@ static inline int _ee_run_block(Ee* ee, int budget, int compile_hint) {
 
         if (!block->func) break;
 
-        if (idle_loop_mode() != IDLE_LOOP_OFF && !ee->breakpoint_count) {
+        if (idle_loop_mode() != IDLE_LOOP_OFF && !ee->breakpoint_count && !ee->mmu) {
             total += observe_idle_loop(ee, block, budget - total);
         }
 
@@ -9797,6 +10402,8 @@ static inline int _ee_run_block(Ee* ee, int budget, int compile_hint) {
 
         if (ee->pending_purge) {
             iris_debug(ee, "Purging cache");
+
+            apply_mmu_request(ee);
 
             purge_cache(ee);
 
@@ -11126,7 +11733,7 @@ int run_block(Ee* ee, int max_cycles) {
         ep.slice_repeats = 0;
     }
 
-    if (ep.slice_repeats >= WAIT_LOOP_COUNTED_REPEATS && !ee->fmv_skip && !ee->breakpoint_count && !idle_irq_raised(ee) && counted_wait_loop_allowed(ee, ep, ee->pc)) {
+    if (ep.slice_repeats >= WAIT_LOOP_COUNTED_REPEATS && !ee->mmu && !ee->fmv_skip && !ee->breakpoint_count && !idle_irq_raised(ee) && counted_wait_loop_allowed(ee, ep, ee->pc)) {
         ep.slice_repeats = 0;
 
         int cycles = verify_counted_wait_loop(ee);
@@ -11198,6 +11805,14 @@ void set_fmv_skip(Ee* ee, int v) {
         ee->pending_purge = true;
 
     ee->fmv_skip = v;
+}
+
+void set_mmu(Ee* ee, bool enabled) {
+    ee->mmu_requested = enabled;
+
+    if (ee->mmu != enabled) {
+        ee->pending_purge = true;
+    }
 }
 
 void set_boot_args(Ee* ee, const char* const* args, int count) {

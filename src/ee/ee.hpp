@@ -149,6 +149,7 @@ struct VtlbEntry {
     int g;
     uint32_t vpn2;
     uint32_t mask;
+    int mapped;
 };
 
 // Taken from PCSX2
@@ -190,6 +191,7 @@ ram::Ram* get_spr(Ee* ee);
 int run_block(Ee* ee, int cycles);
 int step(Ee* ee);
 void set_fmv_skip(Ee* ee, int v);
+void set_mmu(Ee* ee, bool enabled);
 void set_boot_args(Ee* ee, const char* const* args, int count);
 void reset_intc_reads(Ee* ee);
 void reset_csr_reads(Ee* ee);

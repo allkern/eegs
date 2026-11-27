@@ -436,6 +436,7 @@ struct Instance {
     bool system_2x6_video_sync = false;
     bool enable_magicgate = true;
     bool enable_modchip = false;
+    bool emulate_mmu = false;
 
     int p2io_input_type = 4;
     int angle = 0;

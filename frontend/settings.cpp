@@ -272,6 +272,7 @@ bool parse_toml_settings(Instance* iris, bool reset) {
     iris->system_2x6_video_sync = system["system_2x6_video_sync"].value_or(false);
     iris->enable_magicgate = system["enable_magicgate"].value_or(true);
     iris->enable_modchip = system["enable_modchip"].value_or(false);
+    iris->emulate_mmu = system["emulate_mmu"].value_or(false);
     iris->p2io_input_type = system["p2io_input_type"].value_or(kp2::p2io::INPUT_THRILL_DRIVE);
     iris->video_mode = system["video_mode"].value_or((int)gs::VIDEO_MODE_AUTO);
 
@@ -623,6 +624,7 @@ bool init(Instance* iris) {
     apply_device_maps(iris);
 
     ee::set_fmv_skip(iris->ps2->ee, iris->skip_fmv);
+    ee::set_mmu(iris->ps2->ee, iris->emulate_mmu);
 
     speed::load_flash(iris->ps2->speed, iris->paths.flash_path.c_str());
     speed::load_hdd(iris->ps2->speed, iris->paths.hdd_path.c_str());
@@ -693,6 +695,7 @@ void save(Instance* iris) {
             { "system_2x6_video_sync", iris->system_2x6_video_sync },
             { "enable_magicgate", iris->enable_magicgate },
             { "enable_modchip", iris->enable_modchip },
+            { "emulate_mmu", iris->emulate_mmu },
             { "p2io_input_type", iris->p2io_input_type },
             { "video_mode", iris->video_mode }
         } },

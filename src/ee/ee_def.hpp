@@ -548,6 +548,14 @@ struct Page {
     int global;
 };
 
+inline constexpr uint32_t PTE_VALID = 1 << 0;
+inline constexpr uint32_t PTE_DIRTY = 1 << 1;
+inline constexpr uint32_t PTE_SPR = 1 << 2;
+inline constexpr uint32_t PTE_PRESENT = 1 << 3;
+inline constexpr uint32_t PTE_OWNER_SHIFT = 4;
+inline constexpr uint32_t PTE_OWNER_MASK = 0x3f << PTE_OWNER_SHIFT;
+inline constexpr uint32_t PTE_FRAME_MASK = 0xfffff000;
+
 struct CachedReg {
     asmjit::ujit::Gp reg;
     bool valid = false;
@@ -865,6 +873,14 @@ struct Ee {
     ram::Ram* spr;
 
     VtlbEntry vtlb[48];
+
+    bool mmu = false;
+    bool mmu_requested = false;
+    int mmu_asid = 0;
+    uint32_t* mmu_pte = nullptr;
+    uint64_t* mmu_code_pages = nullptr;
+    uint64_t mmu_faults = 0;
+
     OsdConfig osd_config;
 
     int eenull_counter;

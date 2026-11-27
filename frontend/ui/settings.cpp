@@ -796,6 +796,12 @@ void show_system_settings(Instance* iris) {
     SetItemTooltip("Runs the game's boot program straight off the dongle instead of booting it through the board BIOS");
     Checkbox("Pipeline frames", &iris->frame_pipelining);
 
+    if (Checkbox("Emulate EE MMU", &iris->emulate_mmu)) {
+        ee::set_mmu(iris->ps2->ee, iris->emulate_mmu);
+    }
+
+    SetItemTooltip("Required for Linux and PSBBN!");
+
     imgui::section(iris, "Patches");
 
     Checkbox("Enable patches", &iris->enable_patches);
