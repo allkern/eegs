@@ -324,6 +324,7 @@ static Image scanout(state* ctx, const gs::PrivilegedState& state) {
     info.force_progressive = ctx->config.force_progressive;
     info.overscan = ctx->config.overscan;
     info.crtc_offsets = ctx->config.crtc_offsets;
+    info.fit_display_window = gs::get_fit_display_window(ctx->gs);
     info.dst_access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
     info.dst_stage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
     info.dst_layout = VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL;

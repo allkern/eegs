@@ -25,6 +25,7 @@
     SOFTWARE.
 */
 
+#include <algorithm>
 #include <filesystem>
 #include <cstdlib>
 #include <cstdio>
@@ -37,6 +38,8 @@
 #include <ctime>
 
 #include "ioman.hpp"
+
+#include "shared/memfs.hpp"
 
 #include "../iop_def.hpp"
 #include "../bus.hpp"
@@ -144,17 +147,24 @@ struct iomanx_dirent {
 
 struct dirent {
     std::vector<std::filesystem::directory_entry>* entries;
+    memfs::NodePtr node;
     int index;
+};
+
+struct memfile {
+    memfs::NodePtr node;
+    uint32_t pos;
 };
 
 struct state {
     FILE* files[IOMAN_MAX_OPEN_FILES] = { nullptr };
+    memfile mem_files[IOMAN_MAX_OPEN_FILES] = {};
     dirent directories[IOMAN_MAX_OPEN_FILES] = {};
 } state;
 
 static inline int allocate_file(FILE* file) {
     for (int i = 0; i < IOMAN_MAX_OPEN_FILES; i++) {
-        if (!state.files[i]) {
+        if (!state.files[i] && !state.mem_files[i].node) {
             state.files[i] = file;
 
             return i;
@@ -165,9 +175,22 @@ static inline int allocate_file(FILE* file) {
     return -1;
 }
 
+static inline int allocate_mem_file(const memfs::NodePtr& node, uint32_t pos) {
+    for (int i = 0; i < IOMAN_MAX_OPEN_FILES; i++) {
+        if (!state.files[i] && !state.mem_files[i].node) {
+            state.mem_files[i].node = node;
+            state.mem_files[i].pos = pos;
+
+            return i;
+        }
+    }
+
+    return -1;
+}
+
 static inline int allocate_directory(std::vector<std::filesystem::directory_entry>* entries) {
     for (int i = 0; i < IOMAN_MAX_OPEN_FILES; i++) {
-        if (!state.directories[i].entries) {
+        if (!state.directories[i].entries && !state.directories[i].node) {
             state.directories[i].entries = entries;
             state.directories[i].index = 0;
 
@@ -177,6 +200,48 @@ static inline int allocate_directory(std::vector<std::filesystem::directory_entr
 
     // No free directory slots
     return -1;
+}
+
+static inline int allocate_mem_directory(const memfs::NodePtr& node) {
+    for (int i = 0; i < IOMAN_MAX_OPEN_FILES; i++) {
+        if (!state.directories[i].entries && !state.directories[i].node) {
+            state.directories[i].node = node;
+            state.directories[i].index = 0;
+
+            return i;
+        }
+    }
+
+    return -1;
+}
+
+static std::map<std::string, memfs::Fs*> g_memfs_map;
+
+void map_memfs(const char* device, memfs::Fs* fs) {
+    if (!device)
+        return;
+
+    if (fs) {
+        g_memfs_map[device] = fs;
+    } else {
+        g_memfs_map.erase(device);
+    }
+}
+
+static memfs::Fs* resolve_memfs(const std::string& path, std::string& rel) {
+    auto p = path.find_first_of(':');
+
+    if (p == std::string::npos)
+        return nullptr;
+
+    auto it = g_memfs_map.find(path.substr(0, p));
+
+    if (it == g_memfs_map.end())
+        return nullptr;
+
+    rel = path.substr(p + 1);
+
+    return it->second;
 }
 
 static std::map<std::string, std::string> g_device_map;
@@ -318,6 +383,23 @@ static void fill_stat(iomanx_stat* st, const std::filesystem::directory_entry& e
     }
 }
 
+static void fill_stat(iomanx_stat* st, const memfs::Node* node) {
+    memset(st, 0, sizeof(*st));
+
+    if (node->directory) {
+        st->mode = FIO_S_IFDIR | FIO_SO_IFDIR | FIO_SO_IROTH | FIO_SO_IXOTH;
+    } else {
+        st->mode = FIO_S_IFREG | FIO_SO_IFREG | FIO_SO_IROTH | FIO_SO_IXOTH;
+    }
+
+    if (node->writable) {
+        st->mode |= FIO_SO_IWOTH;
+    }
+
+    st->attr = node->directory ? 0x10 : 0x20;
+    st->size = (uint32_t)node->data.size();
+}
+
 static size_t stat_size(int iomanx) {
     return iomanx ? sizeof(iomanx_stat) : offsetof(iomanx_stat, private_0);
 }
@@ -350,8 +432,65 @@ void trim(std::string &s) {
     ltrim(s);
 }
 
+static int open_memfs(iop::Iop* iop, int iomanx, memfs::Fs* fs, const std::string& path, int mode) {
+    bool write = mode & FIO_O_WRONLY;
+    bool creat = mode & FIO_O_CREAT;
+    bool trunc = mode & FIO_O_TRUNC;
+    bool excl = mode & FIO_O_EXCL;
+
+    memfs::NodePtr node = memfs::lookup(fs, path);
+
+    if (node && creat && excl) {
+        iop::set_return(iop, -17);
+
+        return 1;
+    }
+
+    if (!node && creat) {
+        node = memfs::create_file(fs, path);
+    }
+
+    if (!node || node->directory) {
+        iris_debug(iop, "{} couldn't open \"{}\"", iomanx ? "iomanx" : "ioman", path);
+
+        iop::set_return(iop, -2);
+
+        return 1;
+    }
+
+    if ((write || trunc) && !node->writable) {
+        iop::set_return(iop, -13);
+
+        return 1;
+    }
+
+    if (trunc) {
+        node->data.clear();
+    }
+
+    int slot = allocate_mem_file(node, (mode & FIO_O_APPEND) ? (uint32_t)node->data.size() : 0);
+
+    if (slot == -1) {
+        iop::set_return(iop, -24);
+
+        return 1;
+    }
+
+    iris_info(iop, "{} opened \"{}\" from memory (slot={})", iomanx ? "iomanx" : "ioman", path, slot);
+
+    iop::set_return(iop, IOMAN_HLE_FD_START + slot);
+
+    return 1;
+}
+
 int open(iop::Iop* iop, int iomanx) {
     int mode = iop->r[5];
+
+    std::string rel;
+
+    if (memfs::Fs* fs = resolve_memfs(read_string(iop, iop->r[4]), rel)) {
+        return open_memfs(iop, iomanx, fs, rel, mode);
+    }
 
     std::filesystem::path absolute;
 
@@ -397,6 +536,8 @@ int close(iop::Iop* iop, int iomanx) {
         fclose(state.files[fd]);
 
     state.files[fd] = nullptr;
+    state.mem_files[fd].node.reset();
+    state.mem_files[fd].pos = 0;
 
     iop::set_return(iop, 0);
 
@@ -410,9 +551,29 @@ int read(iop::Iop* iop, int iomanx) {
 
     fd -= IOMAN_HLE_FD_START;
 
+    if (memfile* mf = &state.mem_files[fd]; mf->node) {
+        uint32_t ptr = iop->r[5];
+        uint32_t size = iop->r[6];
+
+        const std::vector<uint8_t>& data = mf->node->data;
+
+        uint32_t avail = mf->pos < data.size() ? (uint32_t)(data.size() - mf->pos) : 0;
+        uint32_t count = std::min(size, avail);
+
+        if (count) {
+            write_ptr(iop, ptr, data.data() + mf->pos, (int)count);
+        }
+
+        mf->pos += count;
+
+        iop::set_return(iop, (int)count);
+
+        return 1;
+    }
+
     if (!state.files[fd])
         return 0;
-    
+
     uint32_t ptr = iop->r[5];
     uint32_t size = iop->r[6];
 
@@ -447,6 +608,31 @@ int write(iop::Iop* iop, int iomanx) {
 
     if (fd >= IOMAN_HLE_FD_START && fd < IOMAN_HLE_FD_START + IOMAN_MAX_OPEN_FILES) {
         fd -= IOMAN_HLE_FD_START;
+
+        if (memfile* mf = &state.mem_files[fd]; mf->node) {
+            uint32_t ptr = iop->r[5];
+            uint32_t size = iop->r[6];
+
+            if (!mf->node->writable) {
+                iop::set_return(iop, -13);
+
+                return 1;
+            }
+
+            std::vector<uint8_t>& data = mf->node->data;
+
+            if ((size_t)mf->pos + size > data.size()) {
+                data.resize((size_t)mf->pos + size);
+            }
+
+            read_ptr(iop, ptr, data.data() + mf->pos, (int)size);
+
+            mf->pos += size;
+
+            iop::set_return(iop, (int)size);
+
+            return 1;
+        }
 
         if (!state.files[fd])
             return 0;
@@ -498,6 +684,34 @@ int lseek(iop::Iop* iop, int iomanx) {
 
     fd -= IOMAN_HLE_FD_START;
 
+    if (memfile* mf = &state.mem_files[fd]; mf->node) {
+        int64_t off = (int32_t)iop->r[5];
+        uint32_t whence = iop->r[6];
+
+        int64_t base = 0;
+
+        switch (whence) {
+            case FIO_SEEK_SET: base = 0; break;
+            case FIO_SEEK_CUR: base = mf->pos; break;
+            case FIO_SEEK_END: base = (int64_t)mf->node->data.size(); break;
+            default: iop::set_return(iop, -22); return 1;
+        }
+
+        int64_t pos = base + off;
+
+        if (pos < 0 || pos > 0x7fffffff) {
+            iop::set_return(iop, -22);
+
+            return 1;
+        }
+
+        mf->pos = (uint32_t)pos;
+
+        iop::set_return(iop, (int)mf->pos);
+
+        return 1;
+    }
+
     if (!state.files[fd])
         return 0;
 
@@ -518,6 +732,16 @@ int lseek(iop::Iop* iop, int iomanx) {
 }
 int ioctl(iop::Iop* iop, int iomanx) { return 0; }
 int remove(iop::Iop* iop, int iomanx) {
+    std::string rel;
+
+    if (memfs::Fs* fs = resolve_memfs(read_string(iop, iop->r[4]), rel)) {
+        memfs::NodePtr node = memfs::lookup(fs, rel);
+
+        iop::set_return(iop, (node && !node->directory && memfs::remove(fs, rel)) ? 0 : -1);
+
+        return 1;
+    }
+
     std::filesystem::path path;
 
     if (!host_path(iop, iop->r[4], path))
@@ -531,6 +755,14 @@ int remove(iop::Iop* iop, int iomanx) {
     return 1;
 }
 int mkdir(iop::Iop* iop, int iomanx) {
+    std::string rel;
+
+    if (memfs::Fs* fs = resolve_memfs(read_string(iop, iop->r[4]), rel)) {
+        iop::set_return(iop, memfs::make_dir(fs, rel) ? 0 : -1);
+
+        return 1;
+    }
+
     std::filesystem::path path;
 
     if (!host_path(iop, iop->r[4], path))
@@ -551,6 +783,16 @@ int mkdir(iop::Iop* iop, int iomanx) {
     return 1;
 }
 int rmdir(iop::Iop* iop, int iomanx) {
+    std::string rel;
+
+    if (memfs::Fs* fs = resolve_memfs(read_string(iop, iop->r[4]), rel)) {
+        memfs::NodePtr node = memfs::lookup(fs, rel);
+
+        iop::set_return(iop, (node && node->directory && memfs::remove(fs, rel)) ? 0 : -1);
+
+        return 1;
+    }
+
     std::filesystem::path path;
 
     if (!host_path(iop, iop->r[4], path))
@@ -571,6 +813,24 @@ int rmdir(iop::Iop* iop, int iomanx) {
     return 1;
 }
 int dopen(iop::Iop* iop, int iomanx) {
+    std::string rel;
+
+    if (memfs::Fs* fs = resolve_memfs(read_string(iop, iop->r[4]), rel)) {
+        memfs::NodePtr node = memfs::lookup(fs, rel);
+
+        if (!node || !node->directory) {
+            iop::set_return(iop, -2);
+
+            return 1;
+        }
+
+        int slot = allocate_mem_directory(node);
+
+        iop::set_return(iop, slot == -1 ? -24 : IOMAN_HLE_FD_END + slot);
+
+        return 1;
+    }
+
     std::filesystem::path absolute;
 
     if (!host_path(iop, iop->r[4], absolute))
@@ -612,6 +872,7 @@ int dclose(iop::Iop* iop, int iomanx) {
         delete state.directories[fd].entries;
 
     state.directories[fd].entries = nullptr;
+    state.directories[fd].node.reset();
     state.directories[fd].index = 0;
 
     iop::set_return(iop, 0);
@@ -628,6 +889,37 @@ int dread(iop::Iop* iop, int iomanx) {
     fd -= IOMAN_HLE_FD_END;
 
     dirent* dir = &state.directories[fd];
+
+    if (dir->node) {
+        const std::vector<memfs::NodePtr>& children = dir->node->children;
+
+        if (dir->index >= (int)children.size()) {
+            iop::set_return(iop, 0);
+
+            return 1;
+        }
+
+        const memfs::Node* child = children[dir->index].get();
+
+        size_t st_size = stat_size(iomanx);
+
+        uint8_t buf[sizeof(iomanx_stat) + sizeof(iomanx_dirent::name) + sizeof(uint32_t)];
+        memset(buf, 0, sizeof(buf));
+
+        iomanx_stat st;
+        fill_stat(&st, child);
+        memcpy(buf, &st, st_size);
+
+        strncpy((char*)(buf + st_size), child->name.c_str(), 255);
+
+        write_ptr(iop, ptr, buf, (int)(st_size + sizeof(iomanx_dirent::name) + sizeof(uint32_t)));
+
+        dir->index++;
+
+        iop::set_return(iop, 1);
+
+        return 1;
+    }
 
     if (!dir->entries)
         return 0;
@@ -662,6 +954,27 @@ int dread(iop::Iop* iop, int iomanx) {
     return 1;
 }
 int getstat(iop::Iop* iop, int iomanx) {
+    std::string rel;
+
+    if (memfs::Fs* fs = resolve_memfs(read_string(iop, iop->r[4]), rel)) {
+        memfs::NodePtr node = memfs::lookup(fs, rel);
+
+        if (!node) {
+            iop::set_return(iop, -2);
+
+            return 1;
+        }
+
+        iomanx_stat st;
+        fill_stat(&st, node.get());
+
+        write_ptr(iop, iop->r[5], &st, (int)stat_size(iomanx));
+
+        iop::set_return(iop, 0);
+
+        return 1;
+    }
+
     std::filesystem::path absolute;
 
     if (!host_path(iop, iop->r[4], absolute))
@@ -692,6 +1005,17 @@ int adddrv(iop::Iop* iop, int iomanx) { return 0; }
 int deldrv(iop::Iop* iop, int iomanx) { return 0; }
 int stdioinit(iop::Iop* iop, int iomanx) { return 0; }
 int rename(iop::Iop* iop, int iomanx) {
+    std::string rel_from, rel_to;
+
+    memfs::Fs* fs_from = resolve_memfs(read_string(iop, iop->r[4]), rel_from);
+    memfs::Fs* fs_to = resolve_memfs(read_string(iop, iop->r[5]), rel_to);
+
+    if (fs_from || fs_to) {
+        iop::set_return(iop, (fs_from == fs_to && memfs::rename(fs_from, rel_from, rel_to)) ? 0 : -1);
+
+        return 1;
+    }
+
     std::filesystem::path from, to;
 
     if (!host_path(iop, iop->r[4], from))
@@ -725,12 +1049,16 @@ void reset() {
             state.files[i] = nullptr;
         }
 
+        state.mem_files[i].node.reset();
+        state.mem_files[i].pos = 0;
+
         if (state.directories[i].entries) {
             delete state.directories[i].entries;
 
             state.directories[i].entries = nullptr;
         }
 
+        state.directories[i].node.reset();
         state.directories[i].index = 0;
     }
 }

@@ -376,11 +376,23 @@ void handle_set_gs_crt(void* udata, int interlaced, int mode, int ffmd) {
 }
 
 double get_display_aspect(const Gs* gs) {
+    if (gs->fit_display_window) {
+        return 16.0 / 9.0;
+    }
+
     if (gs->crt_timing >= 0) {
         return crt_timings[gs->crt_timing].aspect;
     }
 
     return 4.0 / 3.0;
+}
+
+void set_fit_display_window(Gs* gs, bool enable) {
+    gs->fit_display_window = enable;
+}
+
+bool get_fit_display_window(const Gs* gs) {
+    return gs->fit_display_window;
 }
 
 double get_field_rate(const Gs* gs) {

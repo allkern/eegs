@@ -261,7 +261,7 @@ void init_sm_putchar(Iop* iop, void (*sm_putchar)(void*, char), void* udata) {
 
 static inline int check_irq(Iop* iop) {
     return (iop->cop0_r[COP0_SR] & SR_IEC) &&
-           (iop->cop0_r[COP0_SR] & iop->cop0_r[COP0_CAUSE] & 0x00000400);
+           (iop->cop0_r[COP0_SR] & iop->cop0_r[COP0_CAUSE] & 0x00000700);
 }
 
 static inline void print_disassembly(uint32_t pc, uint32_t opcode) {
@@ -784,6 +784,14 @@ static inline void i_mfc0(Iop* iop, Instruction& ins) {
 }
 
 static inline void i_mtc0(Iop* iop, Instruction& ins) {
+    if (D == COP0_CAUSE) {
+        uint32_t mask = g_iop_cop0_write_mask_table[COP0_CAUSE];
+
+        iop->cop0_r[COP0_CAUSE] = (iop->cop0_r[COP0_CAUSE] & ~mask) | (iop->r[T] & mask);
+
+        return;
+    }
+
     iop->cop0_r[D] = iop->r[T] & g_iop_cop0_write_mask_table[D];
 }
 
@@ -2010,6 +2018,32 @@ void compile_block(Iop* iop, Block* block) {
             } break;
 
             case IOP_I_MTC0: {
+                if (ins.rd == COP0_CAUSE) {
+                    uint32_t mask = g_iop_cop0_write_mask_table[COP0_CAUSE];
+
+                    ujit::Gp cause = uc.new_gp32();
+
+                    uc.load_u32(cause, IOP(cop0_r[COP0_CAUSE]));
+                    uc.and_(cause, cause, Imm(~mask));
+
+                    if (T) {
+                        CachedReg& t = alloc_load_reg(iop, &uc, T);
+
+                        if (t.constant) {
+                            uc.or_(cause, cause, Imm(t.value & mask));
+                        } else {
+                            ujit::Gp masked = uc.new_gp32();
+
+                            uc.and_(masked, t.reg, Imm(mask));
+                            uc.or_(cause, cause, masked);
+                        }
+                    }
+
+                    uc.store_u32(IOP(cop0_r[COP0_CAUSE]), cause);
+
+                    break;
+                }
+
                 if (!T) {
                     uc.store_zero_u32(IOP(cop0_r[ins.rd]));
 

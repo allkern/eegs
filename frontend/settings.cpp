@@ -36,6 +36,7 @@
 #include "ee/vu_def.hpp"
 #include "ee/vu_jit.hpp"
 #include "kp2/p2io.hpp"
+#include "wega/nand.hpp"
 
 #define TOML_EXCEPTIONS 0
 #include <toml++/toml.hpp>
@@ -129,6 +130,8 @@ bool parse_toml_settings(Instance* iris, bool reset) {
     iris->paths.mecha_kelf_kbit_path = paths["mecha_kelf_kbit_path"].value_or("");
     iris->paths.mecha_kelf_kc_path = paths["mecha_kelf_kc_path"].value_or("");
     iris->paths.modchip_flash_path = paths["modchip_flash_path"].value_or("");
+    iris->paths.wega_nand_paths[0] = paths["wega_nand1_path"].value_or("");
+    iris->paths.wega_nand_paths[1] = paths["wega_nand2_path"].value_or("");
 
     if (iris->paths.log_path.empty())
         iris->paths.log_path = iris->paths.pref_path + "iris.log";
@@ -523,6 +526,43 @@ void apply_p2io(Instance* iris) {
     usb::p2io_set_dongle(iris->ps2->usb, kp2::p2io::DONGLE_WHITE, iris->paths.dongle_white_path.c_str());
 }
 
+void apply_wega(Instance* iris) {
+    ps2::set_wega_fs(iris->ps2, nullptr);
+
+    if (iris->ps2->detected_system != ps2::WEGA_HVX) {
+        return;
+    }
+
+    const std::string& nand1 = iris->paths.wega_nand_paths[0];
+    const std::string& nand2 = iris->paths.wega_nand_paths[1];
+
+    if (nand1.empty() || nand2.empty()) {
+        iris_warning(&iris->log.wega, "No SF board NAND dumps set, the EE/GS board has nothing to run");
+
+        return;
+    }
+
+    wega::nand::Result result;
+
+    memfs::Fs* fs = wega::nand::load(iris->logger, iris->log.wega.logger_id, nand1, nand2, &result);
+
+    if (!fs) {
+        iris_error(&iris->log.wega, "Couldn't load the SF board NAND dumps");
+
+        return;
+    }
+
+    ps2::set_wega_fs(iris->ps2, fs);
+
+    if (iris->paths.wega_export_path.size()) {
+        if (memfs::dump(fs, iris->paths.wega_export_path)) {
+            iris_info(&iris->log.wega, "Exported the SF board files to \"{}\"", iris->paths.wega_export_path);
+        } else {
+            iris_error(&iris->log.wega, "Couldn't export the SF board files to \"{}\"", iris->paths.wega_export_path);
+        }
+    }
+}
+
 void apply_device_maps(Instance* iris) {
     ps2::iop_clear_device_maps(iris->ps2);
 
@@ -560,6 +600,8 @@ bool init(Instance* iris) {
 
     if (!emu::load_rom_files(iris))
         iris->applets.bios_setting.show();
+
+    apply_wega(iris);
 
     if (iris->paths.mcd0_path.size())
         emu::attach_memory_card(iris, 0, iris->paths.mcd0_path.c_str());
@@ -794,6 +836,8 @@ void save(Instance* iris) {
             { "mecha_kelf_kbit_path", iris->paths.mecha_kelf_kbit_path },
             { "mecha_kelf_kc_path", iris->paths.mecha_kelf_kc_path },
             { "modchip_flash_path", iris->paths.modchip_flash_path },
+            { "wega_nand1_path", iris->paths.wega_nand_paths[0] },
+            { "wega_nand2_path", iris->paths.wega_nand_paths[1] },
             { "auto", iris->paths.auto_paths }
         } },
         { "library", toml::table {

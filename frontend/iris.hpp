@@ -241,6 +241,7 @@ struct Instance {
         dev::ds::Ds* ds[2] = { nullptr };
         dev::rm::Rm* rm[2] = { nullptr };
         uint32_t remote_action = 0xffffffff;
+        uint64_t wega_keys = 0;
         dev::mcd::Mcd* mcd[2] = { nullptr };
         int mcd_slot_type[2] = { 0 };
     } input;
@@ -323,6 +324,8 @@ struct Instance {
         std::string mecha_kelf_kbit_path = "";
         std::string mecha_kelf_kc_path = "";
         std::string modchip_flash_path = "";
+        std::string wega_nand_paths[2] = {};
+        std::string wega_export_path = "";
         bool auto_paths = true;
 
         bool pinned_rom1 = false;
@@ -377,6 +380,7 @@ struct Instance {
         LogSource net;
         LogSource library;
         LogSource platform;
+        LogSource wega;
         LogSource ui;
         LogSource script;
     } log;

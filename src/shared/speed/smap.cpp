@@ -414,9 +414,6 @@ void write16(Smap* smap, uint32_t addr, uint64_t data) {
         uint32_t eoff = off - SMAP_EMAC3_REGBASE;
         uint32_t reg = eoff & ~3u;
 
-        // EMAC3 registers are written as a high half (reg) then a low half
-        // (reg+2). Stage the high half and only commit -- and fire any side
-        // effect (PHY op, GNP, reset) -- once the full value is assembled.
         if (eoff & 2) {
             uint32_t v = ((uint32_t)smap->emac3_wstage[reg >> 2] << 16) | (uint16_t)data;
 

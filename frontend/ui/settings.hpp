@@ -61,6 +61,7 @@ struct SettingsWindow : Applet {
     std::string nvram_buf;
     std::string hdd_buf;
     std::string flash_buf;
+    std::string wega_nand_bufs[2];
 };
 
 }

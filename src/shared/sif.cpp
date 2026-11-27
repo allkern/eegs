@@ -92,7 +92,7 @@ void write32(Sif* sif, uint32_t addr, uint64_t data) {
 
             sif->ctrl = data & ~0x40000;
         } return;
-        case 0x1000f260: sif->bd6 = data; return;
+        case 0x1000f260: sif->bd6 &= ~data; return;
     }
 }
 
@@ -128,6 +128,8 @@ void reset(Sif* sif) {
 
     fifo_reset(sif->sif0);
     fifo_reset(sif->sif1);
+
+    sif->sif2.clear();
 }
 
 bool fifo_is_empty(const Fifo& fifo) {

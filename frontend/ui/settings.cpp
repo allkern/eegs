@@ -2091,6 +2091,70 @@ void show_paths_settings(Instance* iris) {
         PopID();
     }
 
+    imgui::section(iris, "WEGA HVX");
+
+    for (int i = 0; i < 2; i++) {
+        std::string& nand_buf = settings.wega_nand_bufs[i];
+
+        PushID(i);
+
+        Text("SF board NAND %d", i + 1);
+
+        SetNextItemWidth(300);
+
+        imgui::text_input("##weganand", &nand_buf, "No NAND dump selected");
+
+        SameLine();
+
+        if (Button(ICON_MS_FOLDER "##weganand")) {
+            audio::mute(iris);
+
+            auto f = pfd::open_file("Select SF board NAND dump", "", {
+                "NAND dumps (*.bin)", "*.bin",
+                "All Files (*.*)", "*"
+            });
+
+            while (!f.ready());
+
+            audio::unmute(iris);
+
+            if (f.result().size())
+                nand_buf = f.result().at(0);
+        } SameLine();
+
+        if (Button(ICON_MS_CLOSE "##weganand"))
+            nand_buf.clear();
+
+        PopID();
+    }
+
+    BeginDisabled(!iris->ps2->wega_fs);
+
+    if (Button(ICON_MS_FOLDER_OPEN " Export files")) {
+        audio::mute(iris);
+
+        auto f = pfd::select_folder("Export SF board files");
+
+        while (!f.ready());
+
+        audio::unmute(iris);
+
+        if (!f.result().empty())
+            memfs::dump(iris->ps2->wega_fs, f.result());
+    }
+
+    EndDisabled();
+
+    SetItemTooltip("Write the files decoded from the NAND dumps to a folder");
+
+    SameLine();
+
+    if (iris->ps2->wega_fs) {
+        TextDisabled("%zu files loaded", memfs::count_files(iris->ps2->wega_fs->root.get()));
+    } else {
+        TextDisabled("Not loaded");
+    }
+
     if (Button(ICON_MS_SAVE " Save")) {
         std::string bios_path = buf;
         std::string rom1_path = dvd_buf;
@@ -2100,6 +2164,8 @@ void show_paths_settings(Instance* iris) {
         std::string hdd_path = hdd_buf;
 
         std::vector<std::string> arcade_bios_paths(settings.arcade_bios_bufs, settings.arcade_bios_bufs + emu::ARCADE_BIOS_COUNT);
+        std::string wega_nand1_path = settings.wega_nand_bufs[0];
+        std::string wega_nand2_path = settings.wega_nand_bufs[1];
 
         request_reset(
             "System paths",
@@ -2115,12 +2181,17 @@ void show_paths_settings(Instance* iris) {
 
                 for (int i = 0; i < emu::ARCADE_BIOS_COUNT; i++)
                     iris->paths.arcade_bios_paths[i] = arcade_bios_paths[i];
+
+                iris->paths.wega_nand_paths[0] = wega_nand1_path;
+                iris->paths.wega_nand_paths[1] = wega_nand2_path;
             },
             [=]() {
                 if (iris->paths.bios_path.size())
                     ps2::load_bios(iris->ps2, iris->paths.bios_path.c_str());
 
                 emu::load_rom_files(iris);
+
+                settings::apply_wega(iris);
             },
             [iris]() {
                 iris->applets.settings.sync_paths();
@@ -2131,7 +2202,7 @@ void show_paths_settings(Instance* iris) {
     if (settings.paths_dirty()) {
         TextColored(ImVec4(211.0/255.0, 167.0/255.0, 30.0/255.0, 1.0), ICON_MS_FIBER_MANUAL_RECORD " Unsaved changes");
     } else if (reset_prompt.deferred) {
-        TextColored(ImVec4(211.0/255.0, 167.0/255.0, 30.0/255.0, 1.0), ICON_MS_SCHEDULE " Saved, applies on next start");
+        TextColored(ImVec4(211.0/255.0, 167.0/255.0, 30.0/255.0, 1.0), ICON_MS_SCHEDULE " Saved (Restart to apply)");
     }
 }
 
@@ -2145,11 +2216,18 @@ void SettingsWindow::sync_paths() {
 
     for (int i = 0; i < emu::ARCADE_BIOS_COUNT; i++)
         arcade_bios_bufs[i] = iris->paths.arcade_bios_paths[i];
+
+    for (int i = 0; i < 2; i++)
+        wega_nand_bufs[i] = iris->paths.wega_nand_paths[i];
 }
 
 bool SettingsWindow::paths_dirty() const {
     for (int i = 0; i < emu::ARCADE_BIOS_COUNT; i++)
         if (iris->paths.arcade_bios_paths[i] != arcade_bios_bufs[i])
+            return true;
+
+    for (int i = 0; i < 2; i++)
+        if (iris->paths.wega_nand_paths[i] != wega_nand_bufs[i])
             return true;
 
     return iris->paths.bios_path != bios_buf ||

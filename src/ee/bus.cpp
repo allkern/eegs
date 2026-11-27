@@ -239,6 +239,9 @@ uint64_t read16(void* udata, uint32_t addr) {
     if (bus->wega_pif3 && addr >= wega::pif3::BASE && addr <= wega::pif3::END)
         return wega::pif3::read16(bus->wega_pif3, addr);
 
+    if (bus->wega_pif3 && addr == 0x1f803820)
+        return 2;
+
     MAP_REG_READ_NS(16, 0x14000000, 0x1400FFFF, speed, speed);
 
     if (addr == 0x1a000010) return 0xffff;
@@ -512,6 +515,12 @@ void write16(void* udata, uint32_t addr, uint64_t data) {
 
     if (bus->wega_pif3 && addr >= wega::pif3::BASE && addr <= wega::pif3::END) {
         wega::pif3::write16(bus->wega_pif3, addr, data);
+
+        return;
+    }
+
+    if (bus->wega_pif3 && addr == 0x1f80380c) {
+        bus->kputchar(bus->kputchar_udata, data & 0xff);
 
         return;
     }

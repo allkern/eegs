@@ -684,7 +684,56 @@ static bool handle_remote_action(Instance* iris, InputAction action, float value
     return true;
 }
 
+static uint8_t wega_key(uint32_t action) {
+    using namespace wega::deci2host;
+
+    switch (action) {
+        case IRIS_RM_UP: case IRIS_DS_BT_UP: return KEY_UP;
+        case IRIS_RM_DOWN: case IRIS_DS_BT_DOWN: return KEY_DOWN;
+        case IRIS_RM_LEFT: case IRIS_DS_BT_LEFT: return KEY_LEFT;
+        case IRIS_RM_RIGHT: case IRIS_DS_BT_RIGHT: return KEY_RIGHT;
+        case IRIS_RM_ENTER: case IRIS_RM_CIRCLE: case IRIS_DS_BT_CIRCLE: return KEY_ENTER;
+        case IRIS_RM_RETURN: case IRIS_RM_CROSS: case IRIS_DS_BT_CROSS: return KEY_BACK;
+        case IRIS_RM_DISPLAY: case IRIS_RM_TRIANGLE: case IRIS_DS_BT_TRIANGLE: return KEY_OPTIONS;
+        case IRIS_RM_HOME: case IRIS_RM_MENU: case IRIS_RM_TITLE: case IRIS_RM_START: case IRIS_DS_BT_START: return KEY_HOME;
+        case IRIS_RM_DIGIT_1: case IRIS_RM_DIGIT_2: case IRIS_RM_DIGIT_3:
+        case IRIS_RM_DIGIT_4: case IRIS_RM_DIGIT_5: case IRIS_RM_DIGIT_6:
+        case IRIS_RM_DIGIT_7: case IRIS_RM_DIGIT_8: case IRIS_RM_DIGIT_9: {
+            return KEY_DIGIT_1 + (action - IRIS_RM_DIGIT_1);
+        }
+        case IRIS_RM_DIGIT_0: return KEY_DIGIT_10;
+        default: return KEY_NONE;
+    }
+}
+
+static bool handle_wega_action(Instance* iris, InputAction action, float value) {
+    wega::deci2host::Deci2Host* host = iris->ps2->wega_host;
+
+    if (!host)
+        return false;
+
+    uint8_t key = wega_key(action);
+
+    if (key == wega::deci2host::KEY_NONE)
+        return false;
+
+    uint64_t bit = 1ull << key;
+    bool pressed = value > 0.5f;
+
+    if (pressed == ((iris->input.wega_keys & bit) != 0))
+        return true;
+
+    iris->input.wega_keys ^= bit;
+
+    wega::deci2host::send_key(host, key, pressed ? wega::deci2host::KEY_ACTION_PRESS : wega::deci2host::KEY_ACTION_RELEASE);
+
+    return true;
+}
+
 void execute_action(Instance* iris, InputAction action, int slot, float value) {
+    if (handle_wega_action(iris, action, value))
+        return;
+
     if (handle_remote_action(iris, action, value))
         return;
 

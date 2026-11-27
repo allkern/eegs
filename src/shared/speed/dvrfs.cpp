@@ -720,6 +720,7 @@ static int store_node(Volume* volume, Node& node) {
     }
 
     write_meta(volume, node.zone, node.raw);
+
     flush_bitmap(volume);
 
     return 0;
@@ -1628,6 +1629,7 @@ static int unlink(Volume* volume, uint32_t parent, const std::string& name, bool
 
 int remove(Volume* volume, const std::string& path) {
     uint32_t parent = 0;
+
     std::string name;
 
     int r = resolve_parent(volume, path, &parent, &name);
@@ -1643,6 +1645,7 @@ int remove(Volume* volume, const std::string& path) {
 
 int rmdir(Volume* volume, const std::string& path) {
     uint32_t parent = 0;
+
     std::string name;
 
     int r = resolve_parent(volume, path, &parent, &name);

@@ -1920,9 +1920,6 @@ static void finish_sif1_transfer(void* udata, int overshoot) {
 }
 
 void handle_sif1_transfer(Dmac* dmac) {
-    assert(!dmac->channels[SIF1].qwc);
-    assert(((dmac->channels[SIF1].chcr >> 2) & 3) == 1);
-
     int64_t qwords = 0;
 
     // This should be ok?
@@ -2016,7 +2013,73 @@ void handle_sif1_transfer(Dmac* dmac) {
     scheduler::schedule(dmac->hw.sched, event);
 }
 void handle_sif2_transfer(Dmac* dmac) {
-    iris_fatal_error(dmac, "ee: SIF2 channel unimplemented");
+    Channel* c = &dmac->channels[SIF2];
+
+    if (!(c->chcr & 0x100)) {
+        return;
+    }
+
+    std::deque <uint32_t>& fifo = dmac->hw.sif->sif2;
+
+    if (c->chcr & 1) {
+        while (c->qwc) {
+            uint128_t q = read_qword(dmac, c->madr);
+
+            for (int i = 0; i < 4; i++) {
+                fifo.push_back(q.u32[i]);
+            }
+
+            c->madr += 16;
+            c->qwc--;
+        }
+
+        if (fifo.size()) {
+            iop::dma::handle_sif2_transfer(dmac->hw.iop_dma);
+
+            if (!(c->chcr & 0x100) || fifo.size()) {
+                return;
+            }
+        }
+    } else {
+        size_t available = fifo.size();
+
+        while (c->qwc && fifo.size() >= 4) {
+            uint128_t q;
+
+            for (int i = 0; i < 4; i++) {
+                q.u32[i] = fifo.front();
+
+                fifo.pop_front();
+            }
+
+            write_qword(dmac, c->madr, 0, q);
+
+            c->madr += 16;
+            c->qwc--;
+        }
+
+        if (c->qwc) {
+            if (fifo.size() != available) {
+                iop::dma::handle_sif2_transfer(dmac->hw.iop_dma);
+            }
+
+            return;
+        }
+
+        fifo.clear();
+    }
+
+    bool sent = c->chcr & 1;
+
+    c->chcr &= ~0x100;
+
+    set_irq(dmac, SIF2);
+
+    if (sent) {
+        iop::dma::end_sif2_transfer(dmac->hw.iop_dma);
+    } else {
+        iop::dma::handle_sif2_transfer(dmac->hw.iop_dma);
+    }
 }
 
 void spr_from_interleave(Dmac* dmac) {

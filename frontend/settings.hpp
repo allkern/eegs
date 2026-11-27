@@ -41,6 +41,7 @@ namespace settings {
     void apply_card_magicgate(Instance* iris, int slot);
     void apply_magicgate(Instance* iris);
     void apply_modchip(Instance* iris);
+    void apply_wega(Instance* iris);
     void apply_arcade_dip_switches(Instance* iris);
 }
 

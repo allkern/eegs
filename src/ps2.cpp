@@ -254,6 +254,20 @@ void iop_clear_device_maps(Ps2* ps2) {
     iop::hle::ioman::clear_devices();
 }
 
+void set_wega_fs(Ps2* ps2, memfs::Fs* fs) {
+    iop::hle::ioman::map_memfs("host0", fs);
+
+    if (ps2->wega_host) {
+        wega::deci2host::set_fs(ps2->wega_host, fs);
+    }
+
+    if (ps2->wega_fs) {
+        memfs::destroy(ps2->wega_fs);
+    }
+
+    ps2->wega_fs = fs;
+}
+
 void set_boot_args(Ps2* ps2, const char* const* args, int count) {
     ee::set_boot_args(ps2->ee, args, count);
 }
@@ -431,6 +445,7 @@ void reset(Ps2* ps2) {
     if (ps2->s2x6_acjv) s2x6::acjv::reset(ps2->s2x6_acjv);
     if (ps2->s2x6_acuart) s2x6::acuart::reset(ps2->s2x6_acuart);
     if (ps2->wega_pif3) wega::pif3::reset(ps2->wega_pif3);
+    if (ps2->wega_host) wega::deci2host::reset(ps2->wega_host);
 
     // Restore mode
     iop::dma::set_dev9_mode(ps2->iop_dma, iop_dev9_mode);
@@ -583,7 +598,10 @@ void destroy(Ps2* ps2) {
     if (ps2->s2x6_accore) { s2x6::accore::destroy(ps2->s2x6_accore); ps2->s2x6_accore = NULL; }
     if (ps2->s2x6_acuart) { s2x6::acuart::destroy(ps2->s2x6_acuart); ps2->s2x6_acuart = NULL; }
 
+    if (ps2->wega_host) { wega::deci2host::destroy(ps2->wega_host); ps2->wega_host = NULL; }
     if (ps2->wega_pif3) { wega::pif3::destroy(ps2->wega_pif3); ps2->wega_pif3 = NULL; }
+
+    set_wega_fs(ps2, NULL);
 
     delete ps2;
 }
@@ -631,7 +649,10 @@ void set_system(Ps2* ps2, int system) {
     if (ps2->s2x6_accore) { s2x6::accore::destroy(ps2->s2x6_accore); ps2->s2x6_accore = NULL; }
     if (ps2->s2x6_acuart) { s2x6::acuart::destroy(ps2->s2x6_acuart); ps2->s2x6_acuart = NULL; }
 
+    if (ps2->wega_host) { wega::deci2host::destroy(ps2->wega_host); ps2->wega_host = NULL; }
     if (ps2->wega_pif3) { wega::pif3::destroy(ps2->wega_pif3); ps2->wega_pif3 = NULL; }
+
+    iop::dma::set_pif3(ps2->iop_dma, NULL);
 
     ps2->iop_bus->s14x_nand = NULL;
     ps2->iop_bus->s14x_syscon = NULL;
@@ -789,10 +810,16 @@ void set_system(Ps2* ps2, int system) {
             iop_ram_size = ram::Size::_8MB;
             mechacon_model = cdvd::MECHACON_DRAGON;
 
-            ps2->wega_pif3 = wega::pif3::create(ps2->logger);
+            ps2->wega_pif3 = wega::pif3::create(ps2->logger, ps2->iop_intc);
+            ps2->wega_host = wega::deci2host::create(ps2->logger, ps2->wega_pif3);
+
+            wega::deci2host::set_fs(ps2->wega_host, ps2->wega_fs);
 
             ps2->iop_bus->wega_pif3 = ps2->wega_pif3;
             ps2->ee_bus->wega_pif3 = ps2->wega_pif3;
+
+            iop::dma::set_pif3(ps2->iop_dma, ps2->wega_pif3);
+            iop::dma::set_dev9_mode(ps2->iop_dma, iop::dma::DEV9_MODE_PIF3);
         } break;
 
         default: {
@@ -815,11 +842,16 @@ void set_system(Ps2* ps2, int system) {
     ps2->ee_ram = ram::create(ps2->logger, ee_ram_size);
     ps2->iop_ram = ram::create(ps2->logger, iop_ram_size);
 
+    if (ps2->wega_host) {
+        wega::deci2host::set_ee_ram(ps2->wega_host, ps2->ee_ram);
+    }
+
     iris_info(ps2, "System {}: {} MB EE RAM, {} MB IOP RAM",
         system, ps2->ee_ram->size / 0x100000, ps2->iop_ram->size / 0x100000);
 
     cdvd::set_mechacon_model(ps2->cdvd, mechacon_model);
     cdvd::set_psx(ps2->cdvd, system == PSX_DESR);
+    gs::set_fit_display_window(ps2->gs, system == WEGA_HVX);
     rainbow::set_enabled(ps2->rainbow, system == PSX_DESR);
 
     ee::BusInterface bus_data;

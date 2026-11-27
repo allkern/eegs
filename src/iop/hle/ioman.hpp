@@ -31,6 +31,10 @@
 #include "../iop_export.hpp"
 #include "logger.hpp"
 
+namespace iris::memfs {
+struct Fs;
+}
+
 namespace iris::iop::hle::ioman {
 
 int open(iop::Iop* iop, int iomanx);
@@ -66,5 +70,6 @@ void reset();
 void map_device(const char* device, const char* host_path);
 void unmap_device(const char* device);
 void clear_devices();
+void map_memfs(const char* device, memfs::Fs* fs);
 
 }

@@ -201,8 +201,81 @@ void handle_mdec_out_transfer(Dma* dma) {
     iris_fatal_error(dma, "iop: MDEC out channel unimplemented");
 }
 void handle_sif2_transfer(Dma* dma) {
-    iris_fatal_error(dma, "iop: SIF2 channel unimplemented");
+    Channel* c = &dma->channels[SIF2];
+
+    if (!(c->chcr & 0x1000000)) {
+        return;
+    }
+
+    std::deque <uint32_t>& fifo = dma->hw.sif->sif2;
+
+    int send = c->chcr & 1;
+
+    uint32_t words = (c->bcr >> 16) * (c->bcr & 0xffff);
+
+    if (send) {
+        while (c->transfer_size > 0) {
+            fifo.push_back(bus::read32(dma->hw.bus, c->madr));
+
+            c->madr += 4;
+            c->transfer_size -= 4;
+        }
+
+        while (fifo.size() & 3) {
+            fifo.push_back(0);
+        }
+
+        if (fifo.size()) {
+            ee::dmac::handle_sif2_transfer(dma->hw.ee_dma);
+
+            if (!(c->chcr & 0x1000000) || fifo.size()) {
+                return;
+            }
+        }
+    } else {
+        size_t available = fifo.size();
+
+        while (c->transfer_size > 0 && fifo.size()) {
+            iop::invalidate_cache_page(dma->hw.iop, c->madr);
+            bus::write32(dma->hw.bus, c->madr, fifo.front());
+
+            fifo.pop_front();
+
+            c->madr += 4;
+            c->transfer_size -= 4;
+        }
+
+        if (c->transfer_size > 0) {
+            if (fifo.size() != available) {
+                ee::dmac::handle_sif2_transfer(dma->hw.ee_dma);
+            }
+
+            return;
+        }
+
+        for (uint32_t pad = (4 - (words & 3)) & 3; pad && fifo.size(); pad--) {
+            fifo.pop_front();
+        }
+    }
+
+    set_dicr_flag(dma, SIF2);
+    check_irq(dma);
+
+    c->chcr &= ~0x1000000;
+
+    ee::dmac::handle_sif2_transfer(dma->hw.ee_dma);
 }
+
+void end_sif2_transfer(Dma* dma) {
+    Channel* c = &dma->channels[SIF2];
+
+    if ((c->chcr & 0x1000000) && !(c->chcr & 1) && dma->hw.sif->sif2.empty()) {
+        c->transfer_size = 0;
+    }
+
+    handle_sif2_transfer(dma);
+}
+
 static void handle_rainbow_transfer(Dma* dma) {
     uint32_t size = dma->channels[CDVD].transfer_size;
     std::vector<uint8_t> buf(size);
@@ -389,7 +462,37 @@ static void spu_adma_start_tracking(Dma* dma, int ch, uint32_t madr_start, uint3
     scheduler::schedule(dma->hw.sched, event);
 }
 
+static void handle_spu1_pif3_transfer(Dma* dma) {
+    Channel* c = &dma->channels[SPU1];
+
+    uint32_t words = (c->bcr & 0xffff) * (c->bcr >> 16);
+
+    int write = c->chcr & 1;
+
+    for (uint32_t i = 0; i < words; i++) {
+        if (write) {
+            wega::pif3::dma_write(dma->hw.wega_pif3, bus::read32(dma->hw.bus, c->madr));
+        } else {
+            iop::invalidate_cache_page(dma->hw.iop, c->madr);
+            bus::write32(dma->hw.bus, c->madr, wega::pif3::dma_read(dma->hw.wega_pif3));
+        }
+
+        c->madr += 4;
+    }
+
+    set_dicr_flag(dma, SPU1);
+    check_irq(dma);
+
+    c->chcr &= ~0x1000000;
+}
+
 void handle_spu1_transfer(Dma* dma) {
+    if (dma->hw.wega_pif3) {
+        handle_spu1_pif3_transfer(dma);
+
+        return;
+    }
+
     // If ADMA is off, then transfer all the data at once and trigger
     // an IRQ event to signal the end of the transfer
     if (!(dma->hw.spu2->c[0].admas & 1)) {
@@ -743,7 +846,36 @@ void handle_dev9_smap_transfer(Dma* dma) {
     dma->channels[DEV9].chcr &= ~0x1000000;
 }
 
+static void handle_dev9_pif3_transfer(Dma* dma) {
+    Channel* c = &dma->channels[DEV9];
+
+    int write = c->chcr & 1;
+
+    while (c->transfer_size > 0) {
+        if (write) {
+            wega::pif3::dma_write(dma->hw.wega_pif3, bus::read32(dma->hw.bus, c->madr));
+        } else {
+            iop::invalidate_cache_page(dma->hw.iop, c->madr);
+            bus::write32(dma->hw.bus, c->madr, wega::pif3::dma_read(dma->hw.wega_pif3));
+        }
+
+        c->madr += 4;
+        c->transfer_size -= 4;
+    }
+
+    set_dicr_flag(dma, DEV9);
+    check_irq(dma);
+
+    c->chcr &= ~0x1000000;
+}
+
 void handle_dev9_transfer(Dma* dma) {
+    if (dma->dev9_mode == DEV9_MODE_PIF3 && dma->hw.wega_pif3) {
+        handle_dev9_pif3_transfer(dma);
+
+        return;
+    }
+
     // Note: DEV9 DMA serves different purposes based on the system.
 
     // On retail hardware, DEV9 DMA is used to transfer data in and out
@@ -1294,6 +1426,10 @@ void handle_spu2_adma(Dma* dma) {
 
 void set_dev9_mode(Dma* dma, int mode) {
     dma->dev9_mode = mode;
+}
+
+void set_pif3(Dma* dma, wega::pif3::Pif3* pif3) {
+    dma->hw.wega_pif3 = pif3;
 }
 
 }

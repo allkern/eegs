@@ -31,6 +31,10 @@
 
 #include "logger.hpp"
 
+namespace iris::memfs {
+struct Fs;
+}
+
 namespace iris::ps2 {
 
 struct Ps2;
@@ -75,6 +79,7 @@ int load_bios(Ps2* ps2, const char* path);
 int load_rom1(Ps2* ps2, const char* path);
 int load_rom2(Ps2* ps2, const char* path);
 int set_modchip(Ps2* ps2, const char* flash_path);
+void set_wega_fs(Ps2* ps2, memfs::Fs* fs);
 void cycle(Ps2* ps2);
 void step_ee(Ps2* ps2);
 void step_iop(Ps2* ps2);

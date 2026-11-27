@@ -45,6 +45,7 @@ namespace iris::cdvd { struct Cdvd; }
 namespace iris::rainbow { struct Rainbow; }
 namespace iris::sio2 { struct Sio2; }
 namespace iris::spu2 { struct Spu2; }
+namespace iris::wega::pif3 { struct Pif3; }
 
 namespace iris::ee::dmac { struct Dmac; }
 
@@ -74,7 +75,9 @@ enum Dev9Mode : int {
     DEV9_MODE_NAND,
 
     // System 246/256 ACATA
-    DEV9_MODE_ACATA
+    DEV9_MODE_ACATA,
+
+    DEV9_MODE_PIF3
 };
 
 struct Channel {
@@ -109,6 +112,7 @@ struct Dma {
         speed::Speed* speed;
         s2x6::acata::Acata* s2x6_acata;
         s2x6::acram::Acram* s2x6_acram;
+        wega::pif3::Pif3* wega_pif3;
         rainbow::Rainbow* rainbow;
         scheduler::Scheduler* sched;
         iop::Iop* iop;
@@ -135,6 +139,7 @@ Dma* create(logger::Logger* logger, iop::intc::Intc* intc, sif::Sif* sif, speed:
 void connect(Dma* dma, cdvd::Cdvd* cdvd, ee::dmac::Dmac* ee_dma, sio2::Sio2* sio2, spu2::Spu2* spu2, s2x6::acata::Acata* s2x6_acata, s2x6::acram::Acram* s2x6_acram);
 void reset(Dma* dma);
 void set_dev9_mode(Dma* dma, int mode);
+void set_pif3(Dma* dma, wega::pif3::Pif3* pif3);
 void destroy(Dma* dma);
 uint64_t read16(Dma* dma, uint32_t addr);
 void write16(Dma* dma, uint32_t addr, uint64_t data);
@@ -143,6 +148,7 @@ void write32(Dma* dma, uint32_t addr, uint64_t data);
 void handle_mdec_in_transfer(Dma* dma);
 void handle_mdec_out_transfer(Dma* dma);
 void handle_sif2_transfer(Dma* dma);
+void end_sif2_transfer(Dma* dma);
 void handle_cdvd_transfer(Dma* dma);
 void handle_spu1_transfer(Dma* dma);
 void handle_pio_transfer(Dma* dma);

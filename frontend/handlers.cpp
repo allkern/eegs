@@ -151,6 +151,7 @@ void init_logger(Instance* iris) {
     reg(iris->log.net, "net");
     reg(iris->log.library, "library");
     reg(iris->log.platform, "platform");
+    reg(iris->log.wega, "wega");
     reg(iris->log.ui, "ui");
     reg(iris->log.script, "script");
 }

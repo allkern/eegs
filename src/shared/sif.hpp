@@ -29,6 +29,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <vector>
 
 #include "logger.hpp"
@@ -56,6 +57,7 @@ struct Sif {
 
     Fifo sif0;
     Fifo sif1;
+    std::deque <uint32_t> sif2;
 
     logger::Logger* logger = nullptr;
     size_t logger_id = 0;

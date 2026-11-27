@@ -130,7 +130,10 @@
            The stage 0 bootloader (sprintf patch mentioned before) reads
            1 KiB from flash into 100000h. Every byte is XORed with a key
            that starts at 2Dh, then the next value is calculated with the
-           formula k = ((k ^ A7h) + i), where i is the byte index.
+           formula k = ((k ^ A7h) + i), where i is the reply index.
+           The patch issues a read command before descrambling stage 1, so
+           when descrambling the key actually starts at 2Fh, take that into
+           account if you're decoding dumps.
            THe bootloader then runs a simple XOR checksum, if it passes
            it then jumps to stage 1 at 80100020h, otherwise it just
            retries.

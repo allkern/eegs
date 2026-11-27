@@ -267,6 +267,7 @@ static int32_t fill_stat(const std::string& path, uint8_t* out, bool big_endian,
         return ERR_NOENT;
 
     bool dir = fs::is_directory(path, ec);
+
     uint32_t mode = root ? 0x0100 : (dir ? 0x11ff : 0x21ff);
     uint32_t size = dir ? 0 : (uint32_t)fs::file_size(path, ec);
 
@@ -425,7 +426,7 @@ static int32_t do_open(Dvrp* dvrp) {
 
         int r = dvrfs::open(volume, relative, flags, mode, &handle);
 
-        iris_debug(dvrp, "open {} ({:x}) -> {}", guest, flags, r);
+        // iris_debug(dvrp, "open {} ({:x}) -> {}", guest, flags, r);
 
         if (r < 0)
             return r;
@@ -487,7 +488,7 @@ static int32_t do_dopen(Dvrp* dvrp) {
 
         int r = dvrfs::dopen(volume, relative, &handle);
 
-        iris_debug(dvrp, "dopen {} -> {}", guest, r);
+        // iris_debug(dvrp, "dopen {} -> {}", guest, r);
 
         if (r < 0)
             return r;
@@ -519,7 +520,7 @@ static int32_t do_dopen(Dvrp* dvrp) {
         f.entries.push_back(entry.path().filename().string());
     }
 
-    iris_debug(dvrp, "dopen {} -> {} entries", guest, f.entries.size());
+    // iris_debug(dvrp, "dopen {} -> {} entries", guest, f.entries.size());
 
     return fd;
 }
@@ -580,6 +581,7 @@ static int32_t do_read(Dvrp* dvrp) {
 
 static int32_t do_write(Dvrp* dvrp) {
     DvrFile* f = get_file(dvrp, dvrp->file_fd);
+
     size_t size = std::min<size_t>(dvrp->io_size, dvrp->dma_in.size());
 
     if (f && f->volume)
@@ -621,6 +623,7 @@ static int32_t do_dread(Dvrp* dvrp) {
         return 0;
 
     const std::string& name = f->entries[f->index++];
+
     std::string path = (fs::path(f->path) / name).string();
 
     fill_stat(path, dvrp->dma_out.data(), true, f->root && name != "." && name != "..");
@@ -647,7 +650,7 @@ static int32_t do_getstat(Dvrp* dvrp) {
             put_pfs_stat(dvrp->dma_out.data(), stat);
         }
 
-        iris_debug(dvrp, "getstat {} -> {}", guest, r);
+        // iris_debug(dvrp, "getstat {} -> {}", guest, r);
 
         return r;
     }
@@ -656,7 +659,7 @@ static int32_t do_getstat(Dvrp* dvrp) {
 
     int32_t r = fill_stat(path, dvrp->dma_out.data(), true, false);
 
-    iris_debug(dvrp, "getstat {} -> {}", guest, r);
+    // iris_debug(dvrp, "getstat {} -> {}", guest, r);
 
     return r;
 }
@@ -671,14 +674,14 @@ static int32_t do_mkdir(Dvrp* dvrp) {
 
         int r = dvrfs::mkdir(volume, relative, (uint16_t)mode);
 
-        iris_debug(dvrp, "mkdir {} -> {}", guest, r);
+        // iris_debug(dvrp, "mkdir {} -> {}", guest, r);
 
         return r;
     }
 
     fs::create_directories(host_path(dvrp, guest.c_str()), ec);
 
-    iris_debug(dvrp, "mkdir {}", guest);
+    // iris_debug(dvrp, "mkdir {}", guest);
 
     return 0;
 }
@@ -690,7 +693,7 @@ static int32_t do_remove(Dvrp* dvrp, bool dir) {
     if (dvrfs::Volume* volume = volume_for(dvrp, guest, &relative)) {
         int r = dir ? dvrfs::rmdir(volume, relative) : dvrfs::remove(volume, relative);
 
-        iris_debug(dvrp, "{} {} -> {}", dir ? "rmdir" : "remove", guest, r);
+        // iris_debug(dvrp, "{} {} -> {}", dir ? "rmdir" : "remove", guest, r);
 
         return r;
     }
@@ -725,7 +728,7 @@ static int32_t do_rename(Dvrp* dvrp) {
 
         int r = dvrfs::rename(volume, from_relative, to_relative);
 
-        iris_debug(dvrp, "rename {} -> {} = {}", from, to, r);
+        // iris_debug(dvrp, "rename {} -> {} = {}", from, to, r);
 
         return r;
     }
@@ -768,7 +771,7 @@ static int32_t do_mount(Dvrp* dvrp) {
         fs::create_directories(host_path(dvrp, fsname.c_str()), ec);
     }
 
-    iris_debug(dvrp, "mount {} on {} ({})", fsname, devname, volume ? "image" : "host");
+    // iris_debug(dvrp, "mount {} on {} ({})", fsname, devname, volume ? "image" : "host");
 
     return 0;
 }
@@ -800,7 +803,7 @@ static int32_t do_devctl(Dvrp* dvrp) {
 
     std::string name = guest_string(dvrp->dma_in, argoffset);
 
-    iris_debug(dvrp, "devctl {} {:04x} (arglen {} arg0 {:08x} buflen {})", name, ctlcmd, arglen, arg0, buflen);
+    // iris_debug(dvrp, "devctl {} {:04x} (arglen {} arg0 {:08x} buflen {})", name, ctlcmd, arglen, arg0, buflen);
 
     dvrp->dma_out.assign(0x100, 0);
 
@@ -851,8 +854,14 @@ static int32_t do_format(Dvrp* dvrp) {
 
     uint32_t arg[3] = {};
 
-    for (uint32_t i = 0; i < 3 && (i + 1) * 4 <= arglen && (size_t)arg_offset + (i + 1) * 4 <= dvrp->dma_in.size(); i++) {
-        arg[i] = be32(&dvrp->dma_in[arg_offset + i * 4]);
+    for (uint32_t i = 0; i < 3 && (i + 1) * 4 <= arglen; i++) {
+        const int p = i * 4;
+        const int n = (i + 1) * 4;
+
+        if ((size_t)arg_offset + n > dvrp->dma_in.size())
+            break;
+
+        arg[i] = be32(&dvrp->dma_in[arg_offset + p]);
     }
 
     int32_t r = ERR_IO;
@@ -876,7 +885,7 @@ static int32_t do_format(Dvrp* dvrp) {
         }
     }
 
-    iris_debug(dvrp, "format {} on {} -> {}", dev, blockdev, r);
+    // iris_debug(dvrp, "format {} on {} -> {}", dev, blockdev, r);
 
     return r;
 }
@@ -1125,9 +1134,9 @@ static void finish_send(Dvrp* dvrp) {
 static void handle_command(Dvrp* dvrp, uint16_t cmd) {
     dvrp->cmd = cmd;
 
-    if (cmd != DVR_GET_SIRCS) {
-        iris_debug(dvrp, "Command {:04x} ({} params)", cmd, dvrp->param_index);
-    }
+    // if (cmd != DVR_GET_SIRCS) {
+    //     iris_debug(dvrp, "Command {:04x} ({} params)", cmd, dvrp->param_index);
+    // }
 
     switch (phase_of(cmd)) {
         case 1: {
@@ -1211,25 +1220,25 @@ uint64_t read(Dvrp* dvrp, uint32_t addr) {
             dvrp->reply_index = 0;
 
             return dvrp->intr_stat;
-        }
+        } break;
         case 0x4208: {
             dvrp->reply_index = 0;
 
             return dvrp->intr_mask;
-        }
+        } break;
         case 0x4210: return dvrp->cmd;
         case 0x4218: return 0;
         case 0x4220: {
             dvrp->reply_index = 0;
 
             return dvrp->intr_cause;
-        }
+        } break;
         case 0x4224: return dvrp->reply_index < 64 ? dvrp->reply[dvrp->reply_index++] : 0;
         case 0x4228: {
             dvrp->reply_index = 0;
 
             return dvrp->reply_count << 2;
-        }
+        } break;
         case 0x4230: return 0x3e;
         case 0x4234: return 0x01 | (dvrp->rec_paused ? 0x02 : 0x00) | (dvrp->rec_active ? 0x04 : 0x00);
         case 0x4238: return 0;
@@ -1245,11 +1254,13 @@ void write(Dvrp* dvrp, uint32_t addr, uint64_t data) {
     switch (addr) {
         case 0x4004: dvrp->dma_dir = data; return;
         case 0x4008: write_reset(dvrp, data); return;
+
         case 0x4100:
         case 0x4108:
         case 0x410c:
         case 0x4218:
         case 0x4230: return;
+
         case 0x4120:
         case 0x4122: {
             iris_debug(dvrp, "DMA PIO tail {:04x}", data);
