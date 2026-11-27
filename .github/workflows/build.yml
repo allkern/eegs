@@ -32,6 +32,10 @@ jobs:
     - name: Build and pack Iris
       run: |
         git fetch --all --tags
+        if ("${{ matrix.arch }}" -eq "amd64") {
+          $env:PATH = "$(Join-Path $env:VCINSTALLDIR 'Tools\Llvm\x64\bin');$env:PATH"
+        }
+        clang-cl --version
         cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
         cmake --build build
         New-Item -Path "dist" -ItemType Directory
