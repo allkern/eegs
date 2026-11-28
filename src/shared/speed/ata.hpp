@@ -418,5 +418,6 @@ void write16(Ata* ata, uint32_t addr, uint64_t data);
 void write32(Ata* ata, uint32_t addr, uint64_t data);
 uint16_t ata_read(Ata* ata, uint32_t addr);
 void ata_write(Ata* ata, uint32_t addr, uint64_t data);
+bool dma_ready(Ata* ata);
 
 }

@@ -393,6 +393,30 @@ void ata_init_response(Ata* ata, int size) {
     memset(ata->buf, 0, size);
 }
 
+static bool is_dma_command(uint16_t cmd) {
+    switch (cmd) {
+        case C_READ_DMA:
+        case C_READ_DMA_EXT:
+        case C_WRITE_DMA:
+        case C_WRITE_DMA_EXT:
+            return true;
+    }
+
+    return false;
+}
+
+static void ata_finish_transfer(Ata* ata) {
+    ata->status &= ~STAT_DRQ;
+
+    if (!is_dma_command(ata->command)) {
+        return;
+    }
+
+    ata->status &= ~STAT_BUSY;
+
+    send_irq(ata->speed, INTR_ATA0);
+}
+
 void ata_handle_data_overflow(Ata* ata) {
     // iris_debug(ata, "Data overflow (pending sectors {}) command={:02x}", ata->pending_sectors, ata->command);
 
@@ -410,7 +434,7 @@ void ata_handle_data_overflow(Ata* ata) {
             ata->pending_sectors--;
 
             if (ata->pending_sectors == 0) {
-                ata->status &= ~STAT_DRQ;
+                ata_finish_transfer(ata);
             } else {
                 ata->buf_index = 0;
                 ata->buf_size = 512;
@@ -422,7 +446,7 @@ void ata_handle_data_overflow(Ata* ata) {
         case C_READ_SECTOR:
         case C_READ_SECTOR_EXT: {
             if (ata->pending_sectors == 0) {
-                ata->status &= ~STAT_DRQ;
+                ata_finish_transfer(ata);
 
                 return;
             }
@@ -678,7 +702,7 @@ uint16_t ata_read(Ata* ata, uint32_t addr) {
         //       Reg 5C reads the same status reg as 4e but without
         //       clearing the interrupt flags
         case 0x4e: { /* iris_debug(ata, "status read {:04x}", ata->status); */
-            ata->speed->intr_stat &= INTR_ATA0;
+            ata->speed->intr_stat &= ~INTR_ATA0;
             
             return ata->status;
         }
@@ -691,10 +715,22 @@ uint16_t ata_read(Ata* ata, uint32_t addr) {
     return 0;
 }
 
+bool dma_ready(Ata* ata) {
+    if (!ata->hdd.udata || ata_get_drive(ata)) {
+        return false;
+    }
+
+    return (ata->status & STAT_DRQ) && ata->buf_index < ata->buf_size;
+}
+
 void ata_reset_busy_event(void* udata, int overshoot) {
     Ata* ata = (Ata*)udata;
 
     ata->status &= ~STAT_BUSY;
+
+    if (is_dma_command(ata->command)) {
+        return;
+    }
 
     send_irq(ata->speed, INTR_ATA0);
 }
@@ -719,6 +755,8 @@ void ata_write(Ata* ata, uint32_t addr, uint64_t data) {
         case 0x4e: {
             ata->command = data;
 
+            ata->speed->intr_stat &= ~INTR_ATA0;
+
             ata->status |= STAT_BUSY;
 
             scheduler::Event event;
@@ -731,6 +769,10 @@ void ata_write(Ata* ata, uint32_t addr, uint64_t data) {
             scheduler::schedule(ata->sched, event);
 
             ata_handle_command(ata, ata->command);
+
+            if (dma_ready(ata)) {
+                request_dma(ata->speed);
+            }
 
             return;
         } break;
