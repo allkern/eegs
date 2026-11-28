@@ -139,6 +139,7 @@ Dma* create(logger::Logger* logger, iop::intc::Intc* intc, sif::Sif* sif, speed:
 void connect(Dma* dma, cdvd::Cdvd* cdvd, ee::dmac::Dmac* ee_dma, sio2::Sio2* sio2, spu2::Spu2* spu2, s2x6::acata::Acata* s2x6_acata, s2x6::acram::Acram* s2x6_acram);
 void reset(Dma* dma);
 void set_dev9_mode(Dma* dma, int mode);
+void dev9_request(Dma* dma);
 void set_pif3(Dma* dma, wega::pif3::Pif3* pif3);
 void destroy(Dma* dma);
 uint64_t read16(Dma* dma, uint32_t addr);

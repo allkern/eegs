@@ -694,6 +694,10 @@ void handle_dev9_ata_transfer(Dma* dma) {
     //     dma->channels[DEV9].transfer_size
     //);
 
+    if (!speed::ata::dma_ready(dma->hw.speed->ata)) {
+        return;
+    }
+
     int dir = dma->channels[DEV9].chcr & 1;
 
     if (dir) {
@@ -718,6 +722,8 @@ void handle_dev9_ata_transfer(Dma* dma) {
             dma->channels[DEV9].transfer_size -= 2;
         }
     }
+
+    dma->channels[DEV9].bcr &= 0xffff;
 
     set_dicr_flag(dma, DEV9);
     check_irq(dma);
@@ -1426,6 +1432,18 @@ void handle_spu2_adma(Dma* dma) {
 
 void set_dev9_mode(Dma* dma, int mode) {
     dma->dev9_mode = mode;
+}
+
+void dev9_request(Dma* dma) {
+    if (dma->dev9_mode != DEV9_MODE_RETAIL) {
+        return;
+    }
+
+    if (!(dma->channels[DEV9].chcr & 0x1000000) || !dma->channels[DEV9].transfer_size) {
+        return;
+    }
+
+    handle_dev9_transfer(dma);
 }
 
 void set_pif3(Dma* dma, wega::pif3::Pif3* pif3) {

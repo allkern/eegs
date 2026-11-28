@@ -116,7 +116,12 @@ void init(Ps2* ps2) {
 
     ps2->ee_dma = ee::dmac::create(ps2->logger, ps2->sched, ps2->ee_bus, ps2->sif);
     ps2->iop_dma = iop::dma::create(ps2->logger, ps2->iop_intc, ps2->sif, ps2->speed, ps2->sched, ps2->iop, ps2->iop_bus);
-    ps2->ipu = ipu::create(ps2->logger, ps2->ee_dma, ps2->ee_intc);
+
+    speed::set_dma_request(ps2->speed, [](void* udata) {
+        iop::dma::dev9_request((iop::dma::Dma*)udata);
+    }, ps2->iop_dma);
+
+    ps2->ipu =ipu::create(ps2->logger, ps2->ee_dma, ps2->ee_intc);
     ps2->gif = gif::create(ps2->logger);
     ps2->vif0 = vif::create(ps2->logger, 0, ps2->sched, ps2->ee_bus);
     ps2->vif1 = vif::create(ps2->logger, 1, ps2->sched, ps2->ee_bus);
