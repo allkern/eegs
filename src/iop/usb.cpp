@@ -253,6 +253,7 @@ static int ohci_service_td(Usb* usb, uint32_t ed_addr, uint32_t* ed) {
     td[2] = usb->done_queue;
 
     usb->done_queue = td_addr;
+    usb->hc_done_head = td_addr;
 
     for (int i = 0; i < 4; i++)
         ohci_write_dword(usb, td_addr + i * 4, td[i]);
@@ -351,7 +352,7 @@ static void ohci_frame(void* udata, int overshoot) {
         if (usb->hc_hcca)
             ohci_write_dword(usb, usb->hc_hcca + HCCA_DONEHEAD, done);
 
-        usb->hc_done_head = usb->done_queue;
+        usb->hc_done_head = 0;
         usb->done_queue = 0;
 
         // iris_debug(usb, "writeback done head {:08x}, raising WDH (intr_enable={:08x})", //     done & ~0xf, usb->hc_interrupt_enable);
