@@ -466,6 +466,7 @@ enum : int {
     I_LWFIX,
     I_SWFIX,
     I_LINK,
+    I_FETCHFAULT,
     I_MAX
 };
 
@@ -491,6 +492,9 @@ struct Instruction {
     int branch;
     int cycles;
     int id;
+
+    uint32_t pc;
+    bool delay_slot;
 
     void (*func)(Ee*, const Instruction&);
 
@@ -555,6 +559,17 @@ inline constexpr uint32_t PTE_PRESENT = 1 << 3;
 inline constexpr uint32_t PTE_OWNER_SHIFT = 4;
 inline constexpr uint32_t PTE_OWNER_MASK = 0x3f << PTE_OWNER_SHIFT;
 inline constexpr uint32_t PTE_FRAME_MASK = 0xfffff000;
+
+enum MmuException : int {
+    MMU_EXC_NONE = 0,
+    MMU_EXC_TLB_REFILL,
+    MMU_EXC_TLB_INVALID,
+    MMU_EXC_TLB_MODIFIED,
+    MMU_EXC_ADDRESS,
+    MMU_EXC_BUS,
+    MMU_EXC_RESERVED,
+    MMU_EXC_RETRY
+};
 
 struct CachedReg {
     asmjit::ujit::Gp reg;
@@ -880,6 +895,12 @@ struct Ee {
     uint32_t* mmu_pte = nullptr;
     uint64_t* mmu_code_pages = nullptr;
     uint64_t mmu_faults = 0;
+    int32_t mmu_exc = MMU_EXC_NONE;
+    uint32_t mmu_exc_vaddr = 0;
+    bool mmu_exc_store = false;
+    bool mmu_exc_fetch = false;
+    bool bios_vector_known = false;
+    uint32_t bios_vector[4] = {};
 
     OsdConfig osd_config;
 

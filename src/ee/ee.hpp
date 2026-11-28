@@ -187,6 +187,7 @@ void set_int0(Ee* ee, int v);
 void set_int1(Ee* ee, int v);
 void set_cpcond0(Ee* ee, int v);
 uint32_t get_pc(Ee* ee);
+uint32_t debug_read32(Ee* ee, uint32_t addr);
 ram::Ram* get_spr(Ee* ee);
 int run_block(Ee* ee, int cycles);
 int step(Ee* ee);

@@ -565,7 +565,6 @@ enum : int {
 
 inline constexpr uint32_t MMU_PAGES = VIRT_SIZE / MIN_PAGESIZE;
 inline constexpr uint32_t MMU_PHYS_LIMIT = 0x20000000;
-inline constexpr uint64_t MMU_FAULT_LOG_LIMIT = 64;
 
 static inline bool mmu_unmapped_segment(uint32_t virt) {
     uint32_t segment = virt & 0xe0000000;
@@ -574,7 +573,40 @@ static inline bool mmu_unmapped_segment(uint32_t virt) {
     return segment == 0x80000000 || segment == 0xa0000000;
 }
 
-static inline int mmu_translate(Ee* ee, uint32_t virt, uint32_t* phys, bool write) {
+static inline bool mmu_segment_allowed(Ee* ee, uint32_t virt) {
+    if (!(virt & 0x80000000)) {
+        return true;
+    }
+
+    if (ee->status & (SR_EXL | SR_ERL)) {
+        return true;
+    }
+
+    uint32_t mode = ee->status & SR_KSU;
+
+    if (mode == 0) {
+        return true;
+    }
+
+    if (mode == 0x08) {
+        return (virt & 0xe0000000) == 0xc0000000;
+    }
+
+    return false;
+}
+
+static inline int mmu_fail(uint32_t* phys, int* fault, int kind) {
+    *phys = 0;
+    *fault = kind;
+
+    return MMU_FAULT;
+}
+
+static inline int mmu_translate(Ee* ee, uint32_t virt, uint32_t* phys, bool write, int* fault) {
+    if (!mmu_segment_allowed(ee, virt)) {
+        return mmu_fail(phys, fault, MMU_EXC_ADDRESS);
+    }
+
     if (mmu_unmapped_segment(virt)) {
         *phys = virt & 0x1fffffff;
 
@@ -590,17 +622,15 @@ static inline int mmu_translate(Ee* ee, uint32_t virt, uint32_t* phys, bool writ
             return MMU_SPR;
         }
 
-        *phys = 0;
-
-        return MMU_FAULT;
+        return mmu_fail(phys, fault, MMU_EXC_TLB_REFILL);
     }
 
-    uint32_t needed = write ? (PTE_VALID | PTE_DIRTY) : PTE_VALID;
+    if (!(pte & PTE_VALID)) {
+        return mmu_fail(phys, fault, MMU_EXC_TLB_INVALID);
+    }
 
-    if ((pte & needed) != needed) {
-        *phys = 0;
-
-        return MMU_FAULT;
+    if (write && !(pte & PTE_DIRTY)) {
+        return mmu_fail(phys, fault, MMU_EXC_TLB_MODIFIED);
     }
 
     if (pte & PTE_SPR) {
@@ -612,14 +642,18 @@ static inline int mmu_translate(Ee* ee, uint32_t virt, uint32_t* phys, bool writ
     uint32_t frame = pte & PTE_FRAME_MASK;
 
     if (frame >= MMU_PHYS_LIMIT) {
-        *phys = 0;
-
-        return MMU_FAULT;
+        return mmu_fail(phys, fault, MMU_EXC_BUS);
     }
 
     *phys = frame | (virt & 0xfff);
 
     return MMU_OK;
+}
+
+static inline int mmu_probe_translate(Ee* ee, uint32_t virt, uint32_t* phys, bool write) {
+    int fault;
+
+    return mmu_translate(ee, virt, phys, write, &fault);
 }
 
 static inline bool mmu_entry_range(const VtlbEntry* e, uint32_t* first, uint32_t* count) {
@@ -838,22 +872,122 @@ static void mmu_rebuild(Ee* ee) {
     }
 }
 
-static void mmu_report_fault(Ee* ee, uint32_t virt, bool write) {
-    if (ee->mmu_faults++ >= MMU_FAULT_LOG_LIMIT) {
+static void mmu_fault(Ee* ee, int kind, uint32_t vaddr, bool store, bool fetch) {
+    ee->mmu_faults++;
+
+    if (ee->mmu_exc != MMU_EXC_NONE) {
         return;
     }
 
-    // iris_warning(ee, "MMU: Dropped {} at {:08x} (pc near {:08x}, asid={:02x})",
-    //     write ? "store" : "load",
-    //     virt,
-    //     ee->pc,
-    //     ee->mmu_asid
-    // );
+    ee->mmu_exc = kind;
+    ee->mmu_exc_vaddr = vaddr;
+    ee->mmu_exc_store = store;
+    ee->mmu_exc_fetch = fetch;
+}
+
+static void mmu_raise(Ee* ee, uint32_t pc, uint32_t delay_slot) {
+    int kind = ee->mmu_exc;
+
+    ee->mmu_exc = MMU_EXC_NONE;
+
+    if (kind == MMU_EXC_NONE) {
+        return;
+    }
+
+    if (kind == MMU_EXC_RETRY) {
+        uint32_t restart = delay_slot ? pc - 4 : pc;
+
+        ee->pc = restart;
+        ee->next_pc = restart;
+        ee->exit_req = 1;
+
+        return;
+    }
+
+    uint32_t vaddr = ee->mmu_exc_vaddr;
+    bool store = ee->mmu_exc_store;
+
+    uint32_t code;
+
+    switch (kind) {
+        case MMU_EXC_TLB_REFILL:
+        case MMU_EXC_TLB_INVALID: {
+            code = store ? CAUSE_EXC1_TLBS : CAUSE_EXC1_TLBL;
+        } break;
+
+        case MMU_EXC_TLB_MODIFIED: {
+            code = CAUSE_EXC1_MOD;
+        } break;
+
+        case MMU_EXC_ADDRESS: {
+            code = store ? CAUSE_EXC1_ADES : CAUSE_EXC1_ADEL;
+        } break;
+
+        case MMU_EXC_BUS: {
+            code = ee->mmu_exc_fetch ? CAUSE_EXC1_IBE : CAUSE_EXC1_DBE;
+        } break;
+
+        default: {
+            code = CAUSE_EXC1_RI;
+        } break;
+    }
+
+    bool tlb = kind == MMU_EXC_TLB_REFILL || kind == MMU_EXC_TLB_INVALID || kind == MMU_EXC_TLB_MODIFIED;
+
+    if (kind != MMU_EXC_RESERVED && kind != MMU_EXC_BUS) {
+        ee->badvaddr = vaddr;
+    }
+
+    if (tlb) {
+        ee->context = (ee->context & 0xff800000) | ((vaddr >> 9) & 0x007ffff0);
+        ee->entryhi = (vaddr & 0xffffe000) | (ee->entryhi & 0xff);
+    }
+
+    bool refill_vector = kind == MMU_EXC_TLB_REFILL && !(ee->status & SR_EXL);
+
+    ee->cause = (ee->cause & ~CAUSE_EXC) | code;
+
+    if (!(ee->status & SR_EXL)) {
+        if (delay_slot) {
+            ee->epc = pc - 4;
+            ee->cause |= CAUSE_BD;
+        } else {
+            ee->epc = pc;
+            ee->cause &= ~CAUSE_BD;
+        }
+    }
+
+    ee->status |= SR_EXL;
+
+    uint32_t base = (ee->status & SR_BEV) ? 0xbfc00200 : 0x80000000;
+    uint32_t vector = base + (refill_vector ? VEC_TLB : VEC_COMMON);
+
+    ee->pc = vector;
+    ee->next_pc = vector;
+    ee->exit_req = 1;
+}
+
+static bool mmu_fetch_allowed(Ee* ee, uint32_t pc, uint32_t delay_slot) {
+    uint32_t phys;
+    int fault;
+
+    if (pc & 3) {
+        fault = MMU_EXC_ADDRESS;
+    } else if (mmu_translate(ee, pc, &phys, false, &fault) != MMU_FAULT) {
+        return true;
+    }
+
+    ee->mmu_exc = MMU_EXC_NONE;
+
+    mmu_fault(ee, fault, pc, false, true);
+    mmu_raise(ee, pc, delay_slot);
+
+    return false;
 }
 
 static inline int translate_virt(Ee* ee, uint32_t virt, uint32_t* phys) {
     if (ee->mmu) {
-        return mmu_translate(ee, virt, phys, false);
+        return mmu_probe_translate(ee, virt, phys, false);
     }
 
     int seg = get_segment(virt);
@@ -1024,9 +1158,10 @@ static void idle_trace_access(Ee* ee, uint32_t addr, uint32_t phys, uint32_t byt
 #define MMU_READ_FUNC(b)                                                   \
     static uint64_t mmu_read ## b(Ee* ee, uint32_t addr) {                 \
         uint32_t phys;                                                     \
-        int result = mmu_translate(ee, addr, &phys, false);                \
+        int fault;                                                         \
+        int result = mmu_translate(ee, addr, &phys, false, &fault);        \
         if (result == MMU_FAULT) {                                         \
-            mmu_report_fault(ee, addr, false);                             \
+            mmu_fault(ee, fault, addr, false, false);                      \
             return 0;                                                      \
         }                                                                  \
         if (result == MMU_SPR) {                                           \
@@ -1044,9 +1179,10 @@ static void idle_trace_access(Ee* ee, uint32_t addr, uint32_t phys, uint32_t byt
 #define MMU_WRITE_FUNC(b)                                                  \
     static void mmu_write ## b(Ee* ee, uint32_t addr, uint64_t data) {     \
         uint32_t phys;                                                     \
-        int result = mmu_translate(ee, addr, &phys, true);                 \
+        int fault;                                                         \
+        int result = mmu_translate(ee, addr, &phys, true, &fault);         \
         if (result == MMU_FAULT) {                                         \
-            mmu_report_fault(ee, addr, true);                              \
+            mmu_fault(ee, fault, addr, true, false);                       \
             return;                                                        \
         }                                                                  \
         if (result == MMU_SPR) {                                           \
@@ -1071,12 +1207,15 @@ MMU_WRITE_FUNC(64)
 #undef MMU_WRITE_FUNC
 
 static uint128_t mmu_read128(Ee* ee, uint32_t addr) {
-    uint32_t phys;
+    addr &= ~0xfu;
 
-    int result = mmu_translate(ee, addr, &phys, false);
+    uint32_t phys;
+    int fault;
+
+    int result = mmu_translate(ee, addr, &phys, false, &fault);
 
     if (result == MMU_FAULT) {
-        mmu_report_fault(ee, addr, false);
+        mmu_fault(ee, fault, addr, false, false);
 
         return { 0 };
     }
@@ -1089,12 +1228,15 @@ static uint128_t mmu_read128(Ee* ee, uint32_t addr) {
 }
 
 static void mmu_write128(Ee* ee, uint32_t addr, uint128_t data) {
-    uint32_t phys;
+    addr &= ~0xfu;
 
-    int result = mmu_translate(ee, addr, &phys, true);
+    uint32_t phys;
+    int fault;
+
+    int result = mmu_translate(ee, addr, &phys, true, &fault);
 
     if (result == MMU_FAULT) {
-        mmu_report_fault(ee, addr, true);
+        mmu_fault(ee, fault, addr, true, false);
 
         return;
     }
@@ -1211,7 +1353,13 @@ void bus_write128(Ee* ee, uint32_t addr, uint128_t data) {
 #undef BUS_WRITE_FUNC
 
 static void jit_read128(Ee* ee, uint32_t addr, uint128_t* out) {
-    *out = bus_read128(ee, addr);
+    uint128_t value = bus_read128(ee, addr);
+
+    if (ee->mmu_exc != MMU_EXC_NONE) {
+        return;
+    }
+
+    *out = value;
 }
 
 static void jit_write128(Ee* ee, uint32_t addr, const uint128_t* in) {
@@ -1240,7 +1388,7 @@ static inline void* fastmem_page_base(Ee* ee, uint32_t phys, int write) {
 static inline void* mmu_vfast_page_base(Ee* ee, uint32_t vaddr, int write, uint32_t* out_phys_page) {
     uint32_t phys;
 
-    int result = mmu_translate(ee, vaddr, &phys, write);
+    int result = mmu_probe_translate(ee, vaddr, &phys, write);
 
     if (result == MMU_FAULT) {
         return nullptr;
@@ -1402,7 +1550,13 @@ static void vfast_read128(Ee* ee, uint32_t addr, uint128_t* out) {
         ee->uncached_reads++;
     }
 
-    *out = bus_read128(ee, addr);
+    uint128_t value = bus_read128(ee, addr);
+
+    if (ee->mmu_exc != MMU_EXC_NONE) {
+        return;
+    }
+
+    *out = value;
 }
 
 static void vfast_write128(Ee* ee, uint32_t addr, const uint128_t* in) {
@@ -1590,6 +1744,7 @@ void exception_level1(Ee* ee, uint32_t cause) {
     uint32_t vec = VEC_COMMON;
 
     ee->exit_req = 1;
+    ee->mmu_exc = MMU_EXC_NONE;
 
     note_wait_loop_exception(ee, cause);
 
@@ -4273,7 +4428,35 @@ static int64_t deci2_call(Ee* ee, uint32_t call, uint32_t param) {
     return 0;
 }
 
+static bool syscall_hle_enabled(Ee* ee) {
+    if (!ee->mmu) {
+        return true;
+    }
+
+    uint32_t vector[4];
+
+    for (int k = 0; k < 4; k++) {
+        vector[k] = (uint32_t)ee->bus.read32(ee->bus.udata, 0x180 + k * 4);
+    }
+
+    if (!ee->bios_vector_known) {
+        memcpy(ee->bios_vector, vector, sizeof(vector));
+
+        ee->bios_vector_known = true;
+
+        return true;
+    }
+
+    return memcmp(ee->bios_vector, vector, sizeof(vector)) == 0;
+}
+
 static inline void i_syscall(Ee* ee, const Instruction& i) {
+    if (!syscall_hle_enabled(ee)) {
+        exception_level1(ee, CAUSE_EXC1_SYS);
+
+        return;
+    }
+
     uint32_t id = ee->r[3].ul64;
 
     if (id & 0x80000000) {
@@ -4623,6 +4806,8 @@ static void mmu_reset(Ee* ee) {
 
     ee->mmu_asid = 0;
     ee->mmu_faults = 0;
+    ee->mmu_exc = MMU_EXC_NONE;
+    ee->bios_vector_known = false;
 }
 static inline void i_tlt(Ee* ee, const Instruction& i) {
     if ((int64_t)RS < (int64_t)RT) exception_level1(ee, CAUSE_EXC1_TR);
@@ -4773,6 +4958,12 @@ static inline void i_xori(Ee* ee, const Instruction& i) {
     RT = RS ^ D_I16;
 }
 static inline void i_invalid(Ee* ee, const Instruction& i) {
+    if (ee->mmu) {
+        mmu_fault(ee, MMU_EXC_RESERVED, i.pc, false, false);
+
+        return;
+    }
+
     iris_fatal_error(ee, "Invalid instruction {:08x} at PC={:08x}", i.opcode, ee->pc);
 }
 
@@ -4919,6 +5110,8 @@ Instruction decode(uint32_t opcode) {
     Instruction i;
 
     i.opcode = opcode;
+    i.pc = 0;
+    i.delay_slot = false;
     i.rs.r = (opcode >> 21) & 0x1f;
     i.rt.r = (opcode >> 16) & 0x1f;
     i.rd.r = (opcode >> 11) & 0x1f;
@@ -5451,6 +5644,59 @@ static inline bool inline_instruction_allowed(uint32_t opcode, const Instruction
     return i.rt.r != 31 && i.rd.r != 31;
 }
 
+static inline bool code_read32(Ee* ee, uint32_t addr, uint32_t* out) {
+    if (!ee->mmu) {
+        *out = (uint32_t)bus_read32(ee, addr);
+
+        return true;
+    }
+
+    uint32_t phys;
+
+    int result = mmu_probe_translate(ee, addr, &phys, false);
+
+    if (result == MMU_FAULT) {
+        *out = 0;
+
+        return false;
+    }
+
+    if (result == MMU_SPR) {
+        *out = (uint32_t)ram::read32(ee->spr, phys);
+
+        return true;
+    }
+
+    *out = (uint32_t)ee->bus.read32(ee->bus.udata, phys);
+
+    return true;
+}
+
+static inline void i_fetch_fault(Ee* ee, const Instruction& i) {
+    uint32_t phys;
+    int fault;
+
+    if (mmu_translate(ee, i.pc, &phys, false, &fault) == MMU_FAULT) {
+        mmu_fault(ee, fault, i.pc, false, true);
+
+        return;
+    }
+
+    uint32_t branch_phys;
+
+    if (mmu_probe_translate(ee, i.pc - 4, &branch_phys, false) == MMU_OK) {
+        uint32_t page = branch_phys / MIN_PAGESIZE;
+
+        if (page < CACHE_PAGECOUNT && ee->block_cache[page].valid) {
+            ee->block_cache[page].dirty = true;
+        }
+    }
+
+    ee->block_lut_gen++;
+
+    mmu_fault(ee, MMU_EXC_RETRY, i.pc, false, true);
+}
+
 static inline int leaf_callee_words(Ee* ee, uint32_t target, uint32_t* phys) {
     if (target & 3)
         return 0;
@@ -5472,10 +5718,18 @@ static inline int leaf_callee_words(Ee* ee, uint32_t target, uint32_t* phys) {
         if (ee->breakpoint_count && has_breakpoint(ee, addr))
             return 0;
 
-        uint32_t opcode = bus_read32(ee, addr);
+        uint32_t opcode;
+
+        if (!code_read32(ee, addr, &opcode)) {
+            return 0;
+        }
 
         if (opcode == 0x03e00008) {
-            uint32_t slot = bus_read32(ee, addr + 4);
+            uint32_t slot;
+
+            if (!code_read32(ee, addr + 4, &slot)) {
+                return 0;
+            }
 
             if (!inline_instruction_allowed(slot, decode(slot)))
                 return 0;
@@ -5499,15 +5753,20 @@ static inline bool try_inline_call(Ee* ee, SubBlock& sb, int* max_cycles, std::v
     uint32_t ret = sb.end_pc + 8;
     uint32_t target = (ret & 0xf0000000) | (jal.i26 << 2);
 
-
-
     if (ee->mmu && !mmu_unmapped_segment(target) && (target >> 12) != (sb.end_pc >> 12)) {
         return false;
     }
 
-    uint32_t slot = bus_read32(ee, sb.end_pc + 4);
+    uint32_t slot;
+
+    if (!code_read32(ee, sb.end_pc + 4, &slot)) {
+        return false;
+    }
 
     Instruction slot_i = decode(slot);
+
+    slot_i.pc = sb.end_pc + 4;
+    slot_i.delay_slot = true;
 
     if (slot && (slot_i.branch || slot_i.id == I_INVALID || slot_i.rt.r == 31 || slot_i.rd.r == 31))
         return false;
@@ -5539,12 +5798,19 @@ static inline bool try_inline_call(Ee* ee, SubBlock& sb, int* max_cycles, std::v
         if (k == words - 2)
             continue;
 
-        uint32_t opcode = bus_read32(ee, target + k * 4);
+        uint32_t opcode;
+
+        code_read32(ee, target + k * 4, &opcode);
 
         if (!opcode)
             continue;
 
-        out.push_back(decode(opcode));
+        Instruction callee_i = decode(opcode);
+
+        callee_i.pc = target + k * 4;
+        callee_i.delay_slot = k == words - 1;
+
+        out.push_back(callee_i);
 
         sb.count++;
     }
@@ -5591,10 +5857,37 @@ static inline SubBlock decode_sub_block(Ee* ee, uint32_t pc, int max_cycles, std
         if (ee->breakpoint_count && !delay_slot && sb.end_pc != sb.start_pc && has_breakpoint(ee, sb.end_pc))
             break;
 
-        ee->opcode = bus_read32(ee, sb.end_pc);
+        uint32_t opcode;
+
+        if (!code_read32(ee, sb.end_pc, &opcode)) {
+            if (!delay_slot) {
+                break;
+            }
+
+            i = decode(0);
+
+            i.id = I_FETCHFAULT;
+            i.func = i_fetch_fault;
+            i.branch = 0;
+            i.pc = sb.end_pc;
+            i.delay_slot = true;
+
+            out.push_back(i);
+
+            sb.count++;
+            sb.cycles++;
+            sb.end_pc += 4;
+
+            break;
+        }
+
+        ee->opcode = opcode;
 
         if (ee->opcode != 0) {
             i = decode(ee->opcode);
+
+            i.pc = sb.end_pc;
+            i.delay_slot = delay_slot;
 
             out.push_back(i);
 
@@ -6714,6 +7007,80 @@ void compile_block(Ee* ee, Block* block) {
         }
     };
 
+    CachedReg fault_reg_snapshot[32];
+    CachedVec fault_vec_snapshot[32];
+
+    auto take_fault_snapshot = [&]() {
+        if (!ee->mmu) {
+            return;
+        }
+
+        for (int k = 0; k < 32; k++) {
+            fault_reg_snapshot[k] = ee->reg_cache[k];
+            fault_vec_snapshot[k] = ee->vec_cache[k];
+        }
+    };
+
+    auto emit_fault_check = [&](const Instruction& i) {
+        if (!ee->mmu || pending == PEND_DONE) {
+            return;
+        }
+
+        Label no_fault = uc.new_label();
+
+        ujit::Gp exc = uc.new_gp32();
+
+        uc.load_u32(exc, EE(mmu_exc));
+        uc.j(no_fault, ujit::test_z(exc));
+
+        CachedReg live_reg[32];
+        CachedVec live_vec[32];
+
+        for (int k = 0; k < 32; k++) {
+            live_reg[k] = ee->reg_cache[k];
+            live_vec[k] = ee->vec_cache[k];
+            ee->reg_cache[k] = fault_reg_snapshot[k];
+            ee->vec_cache[k] = fault_vec_snapshot[k];
+        }
+
+        flush_reg_cache(ee, &uc);
+
+        InvokeNode* raise_node = jit_invoke(
+            uc,
+            (uintptr_t)mmu_raise,
+            FuncSignature::build<void, Ee*, uint32_t, uint32_t>()
+        );
+
+        raise_node->set_arg(0, ee->state_ptr);
+        raise_node->set_arg(1, Imm(i.pc));
+        raise_node->set_arg(2, Imm(i.delay_slot ? 1 : 0));
+
+        uc.ret();
+
+        for (int k = 0; k < 32; k++) {
+            ee->reg_cache[k] = live_reg[k];
+            ee->vec_cache[k] = live_vec[k];
+        }
+
+        uc.bind(no_fault);
+    };
+
+    auto set_load_result = [&](InvokeNode* node, const ujit::Gp& dst, const Instruction& i) {
+        if (!ee->mmu) {
+            node->set_ret(0, dst);
+
+            return;
+        }
+
+        ujit::Gp loaded = dst.is_gp64() ? uc.new_gp64() : uc.new_gp32();
+
+        node->set_ret(0, loaded);
+
+        emit_fault_check(i);
+
+        uc.mov(dst, loaded);
+    };
+
     if (!ee->inline_deps.empty()) {
         Label fresh = uc.new_label();
         Label stale = uc.new_label();
@@ -6863,6 +7230,8 @@ void compile_block(Ee* ee, Block* block) {
             if (!macro_native) {
                 macro_close();
             }
+
+            take_fault_snapshot();
 
             switch (i.id) {
                 case I_ADDI:
@@ -7869,6 +8238,8 @@ void compile_block(Ee* ee, Block* block) {
                         slow_node->set_arg(1, addr);
                         slow_node->set_ret(0, tmp);
 
+                        emit_fault_check(i);
+
                         uc.bind(done);
                     } else {
                         InvokeNode* invoke_node = jit_invoke(
@@ -7880,6 +8251,8 @@ void compile_block(Ee* ee, Block* block) {
                         invoke_node->set_arg(0, ee->state_ptr);
                         invoke_node->set_arg(1, addr);
                         invoke_node->set_ret(0, tmp);
+
+                        emit_fault_check(i);
                     }
 
                     uc.store_u32(EE(f[i.rt.r]), tmp);
@@ -7916,6 +8289,8 @@ void compile_block(Ee* ee, Block* block) {
                         miss_node->set_arg(1, addr);
                         miss_node->set_arg(2, val);
 
+                        emit_fault_check(i);
+
                         uc.bind(done);
 
                         break;
@@ -7930,6 +8305,8 @@ void compile_block(Ee* ee, Block* block) {
                     invoke_node->set_arg(0, ee->state_ptr);
                     invoke_node->set_arg(1, addr);
                     invoke_node->set_arg(2, val);
+
+                    emit_fault_check(i);
                 } break;
 
                 case I_MTC1: {
@@ -8209,7 +8586,8 @@ void compile_block(Ee* ee, Block* block) {
 
                         slow_node->set_arg(0, ee->state_ptr);
                         slow_node->set_arg(1, addr);
-                        slow_node->set_ret(0, frt.reg);
+
+                        set_load_result(slow_node, frt.reg, i);
 
                         uc.bind(done);
 
@@ -8240,6 +8618,8 @@ void compile_block(Ee* ee, Block* block) {
                         invoke_node->set_arg(0, ee->state_ptr);
                         invoke_node->set_arg(1, tmp);
 
+                        emit_fault_check(i);
+
                         continue;
                     }
 
@@ -8260,7 +8640,8 @@ void compile_block(Ee* ee, Block* block) {
 
                     invoke_node->set_arg(0, ee->state_ptr);
                     invoke_node->set_arg(1, tmp);
-                    invoke_node->set_ret(0, rt.reg);
+
+                    set_load_result(invoke_node, rt.reg, i);
 
                     if (i.id != I_LD) {
                         switch (i.id) {
@@ -8291,6 +8672,8 @@ void compile_block(Ee* ee, Block* block) {
                     ujit::Gp data = uc.new_gp64();
 
                     emit_read64_aligned(uc, ee, aligned, data);
+
+                    emit_fault_check(i);
 
                     if (!i.rt.r) continue;
 
@@ -8423,7 +8806,8 @@ void compile_block(Ee* ee, Block* block) {
 
                         slow_node->set_arg(0, ee->state_ptr);
                         slow_node->set_arg(1, addr);
-                        slow_node->set_ret(0, frt.reg);
+
+                        set_load_result(slow_node, frt.reg, i);
 
                         uc.bind(done);
 
@@ -8448,6 +8832,8 @@ void compile_block(Ee* ee, Block* block) {
                         invoke_node->set_arg(0, ee->state_ptr);
                         invoke_node->set_arg(1, tmp);
 
+                        emit_fault_check(i);
+
                         continue;
                     }
 
@@ -8469,7 +8855,8 @@ void compile_block(Ee* ee, Block* block) {
 
                     invoke_node->set_arg(0, ee->state_ptr);
                     invoke_node->set_arg(1, tmp);
-                    invoke_node->set_ret(0, rt.reg);
+
+                    set_load_result(invoke_node, rt.reg, i);
 
                     ee->reg_cache[i.rt.r].constant = false;
                 } break;
@@ -8520,6 +8907,8 @@ void compile_block(Ee* ee, Block* block) {
                         miss_node->set_arg(1, addr);
                         miss_node->set_arg(2, destination);
 
+                        emit_fault_check(i);
+
                         uc.bind(done);
 
                         break;
@@ -8538,6 +8927,8 @@ void compile_block(Ee* ee, Block* block) {
                     invoke_node->set_arg(0, ee->state_ptr);
                     invoke_node->set_arg(1, addr);
                     invoke_node->set_arg(2, ptr);
+
+                    emit_fault_check(i);
 
                     if (!rt) {
                         uc.store_zero_u64(EE(r[0].u64[0]));
@@ -8641,6 +9032,8 @@ void compile_block(Ee* ee, Block* block) {
                         miss_node->set_arg(1, addr);
                         miss_node->set_arg(2, frt.reg);
 
+                        emit_fault_check(i);
+
                         uc.bind(done);
 
                         break;
@@ -8663,6 +9056,8 @@ void compile_block(Ee* ee, Block* block) {
                     invoke_node->set_arg(0, ee->state_ptr);
                     invoke_node->set_arg(1, tmp1);
                     invoke_node->set_arg(2, rt.reg);
+
+                    emit_fault_check(i);
                 } break;
 
                 case I_SDL:
@@ -8731,6 +9126,8 @@ void compile_block(Ee* ee, Block* block) {
 
                     emit_read64_aligned(uc, ee, aligned, data);
 
+                    emit_fault_check(i);
+
                     uc.and_(store_val, data, mask);
                     uc.or_(store_val, store_val, rtsh);
 
@@ -8743,6 +9140,8 @@ void compile_block(Ee* ee, Block* block) {
                     wr_node->set_arg(0, ee->state_ptr);
                     wr_node->set_arg(1, aligned);
                     wr_node->set_arg(2, store_val);
+
+                    emit_fault_check(i);
 
                     uc.bind(done);
                 } break;
@@ -8786,6 +9185,8 @@ void compile_block(Ee* ee, Block* block) {
                         miss_node->set_arg(1, addr);
                         miss_node->set_arg(2, source);
 
+                        emit_fault_check(i);
+
                         uc.bind(done);
 
                         break;
@@ -8804,6 +9205,8 @@ void compile_block(Ee* ee, Block* block) {
                     invoke_node->set_arg(0, ee->state_ptr);
                     invoke_node->set_arg(1, addr);
                     invoke_node->set_arg(2, ptr);
+
+                    emit_fault_check(i);
                 } break;
 
                 case I_LQC2: {
@@ -8848,6 +9251,8 @@ void compile_block(Ee* ee, Block* block) {
                         miss_node->set_arg(1, addr);
                         miss_node->set_arg(2, ptr);
 
+                        emit_fault_check(i);
+
                         uc.bind(done);
 
                         break;
@@ -8862,6 +9267,8 @@ void compile_block(Ee* ee, Block* block) {
                     invoke_node->set_arg(0, ee->state_ptr);
                     invoke_node->set_arg(1, addr);
                     invoke_node->set_arg(2, ptr);
+
+                    emit_fault_check(i);
                 } break;
 
                 case I_SQC2: {
@@ -8902,6 +9309,8 @@ void compile_block(Ee* ee, Block* block) {
                         miss_node->set_arg(1, addr);
                         miss_node->set_arg(2, ptr);
 
+                        emit_fault_check(i);
+
                         uc.bind(done);
 
                         break;
@@ -8916,6 +9325,8 @@ void compile_block(Ee* ee, Block* block) {
                     invoke_node->set_arg(0, ee->state_ptr);
                     invoke_node->set_arg(1, addr);
                     invoke_node->set_arg(2, ptr);
+
+                    emit_fault_check(i);
                 } break;
 
                 case I_QMFC2: {
@@ -9831,6 +10242,8 @@ void compile_block(Ee* ee, Block* block) {
                     rd->set_arg(1, aligned);
                     rd->set_ret(0, mem);
 
+                    emit_fault_check(i);
+
                     if (i.id == I_LWL) {
                         uc.mov(rt.reg, lsw::lwl(uc, rt.reg, mem, shift));
 
@@ -9849,6 +10262,8 @@ void compile_block(Ee* ee, Block* block) {
                         wr->set_arg(0, ee->state_ptr);
                         wr->set_arg(1, aligned);
                         wr->set_arg(2, val64);
+
+                        emit_fault_check(i);
                     }
                 } break;
 
@@ -9955,6 +10370,8 @@ void compile_block(Ee* ee, Block* block) {
                     if (!vu_only) {
                         uc.store_zero_u64(EE(r[0].u64[0]));
                         uc.store_zero_u64(EE(r[0].u64[1]));
+
+                        emit_fault_check(i);
                     }
                 } break;
             }
@@ -10351,6 +10768,19 @@ static inline int _ee_run_block(Ee* ee, int budget, int compile_hint) {
             }
         }
 
+        if (ee->mmu && !mmu_fetch_allowed(ee, ee->pc, 0)) {
+            ee->count++;
+            ee->total_cycles++;
+
+            total++;
+
+            if (total >= budget) {
+                break;
+            }
+
+            continue;
+        }
+
         Block* block = find_block(ee, ee->pc);
 
         if (!block) {
@@ -10379,6 +10809,7 @@ static inline int _ee_run_block(Ee* ee, int budget, int compile_hint) {
 
         ee->cycles_left = given;
         ee->exit_req = 0;
+        ee->mmu_exc = MMU_EXC_NONE;
 
         profile::count(profile::EE_DISPATCHES);
 
@@ -11746,6 +12177,65 @@ int run_block(Ee* ee, int max_cycles) {
     return _ee_run_block(ee, max_cycles, BLOCK_MAX_INSTRS);
 }
 
+static int mmu_step(Ee* ee) {
+    static Instruction i;
+
+    uint32_t pc = ee->pc;
+    uint32_t delay_slot = ee->delay_slot ? 1 : 0;
+
+    ee->prev_pc = pc;
+    ee->mmu_exc = MMU_EXC_NONE;
+
+    uint32_t opcode = 0;
+
+    bool fetched = mmu_fetch_allowed(ee, pc, delay_slot) && code_read32(ee, pc, &opcode);
+
+    if (!fetched) {
+        ee->next_pc = ee->pc + 4;
+        ee->branch = 0;
+
+        ++ee->total_cycles;
+        ++ee->count;
+
+        return 1;
+    }
+
+    ee->opcode = opcode;
+    ee->pc = ee->next_pc;
+    ee->next_pc += 4;
+
+    i = decode(opcode);
+
+    i.pc = pc;
+    i.delay_slot = delay_slot;
+
+    static uint128_t saved_r[32];
+    static FpuReg saved_f[32];
+
+    memcpy(saved_r, ee->r, sizeof(saved_r));
+    memcpy(saved_f, ee->f, sizeof(saved_f));
+
+    i.func(ee, i);
+
+    if (ee->mmu_exc != MMU_EXC_NONE) {
+        memcpy(ee->r, saved_r, sizeof(saved_r));
+        memcpy(ee->f, saved_f, sizeof(saved_f));
+
+        mmu_raise(ee, pc, delay_slot);
+
+        ee->next_pc = ee->pc + 4;
+        ee->branch = 0;
+    }
+
+    ++ee->total_cycles;
+    ++ee->count;
+
+    ee->r[0].u64[0] = 0;
+    ee->r[0].u64[1] = 0;
+
+    return 1;
+}
+
 int step(Ee* ee) {
     static Instruction i;
 
@@ -11756,6 +12246,10 @@ int step(Ee* ee) {
     ee->branch = 0;
 
     check_irq(ee);
+
+    if (ee->mmu) {
+        return mmu_step(ee);
+    }
 
     ee->prev_pc = ee->pc;
     ee->opcode = bus_read32(ee, ee->pc);
@@ -11794,6 +12288,32 @@ void flush_cache(Ee* ee) {
 
 uint32_t get_pc(Ee* ee) {
     return ee->pc;
+}
+
+uint32_t debug_read32(Ee* ee, uint32_t addr) {
+    if (!ee->mmu || mmu_unmapped_segment(addr)) {
+        return (uint32_t)ee->bus.read32(ee->bus.udata, addr & 0x1fffffff);
+    }
+
+    uint32_t pte = ee->mmu_pte[addr >> 12];
+
+    if (!(pte & PTE_PRESENT)) {
+        if ((addr & 0xffffc000) == 0x70000000) {
+            return (uint32_t)ram::read32(ee->spr, addr & 0x3fff);
+        }
+
+        return 0;
+    }
+
+    if (!(pte & PTE_VALID)) {
+        return 0;
+    }
+
+    if (pte & PTE_SPR) {
+        return (uint32_t)ram::read32(ee->spr, addr & 0x3fff);
+    }
+
+    return (uint32_t)ee->bus.read32(ee->bus.udata, (pte & PTE_FRAME_MASK) | (addr & 0xfff));
 }
 
 ram::Ram* get_spr(Ee* ee) {

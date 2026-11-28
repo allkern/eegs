@@ -233,7 +233,7 @@ void show_ee_disassembly_view(Instance* iris) {
                 }
             }
 
-            uint32_t opcode = ee::bus::read32(iris->ps2->ee_bus, g_ee_dis_state.pc & 0x1fffffff);
+            uint32_t opcode = ee::debug_read32(iris->ps2->ee, g_ee_dis_state.pc);
 
             char buf[128], id[16];
 
