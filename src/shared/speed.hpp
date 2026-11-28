@@ -98,6 +98,9 @@ struct Speed {
     iop::intc::Intc* iop_intc;
     scheduler::Scheduler* sched;
 
+    void (*dma_request)(void* udata) = nullptr;
+    void* dma_request_udata = nullptr;
+
     logger::Logger* logger = nullptr;
     size_t logger_id = 0;
 };
@@ -111,6 +114,8 @@ void write8(Speed* speed, uint32_t addr, uint64_t data);
 void write16(Speed* speed, uint32_t addr, uint64_t data);
 void write32(Speed* speed, uint32_t addr, uint64_t data);
 void send_irq(Speed* speed, uint16_t irq);
+void set_dma_request(Speed* speed, void (*func)(void* udata), void* udata);
+void request_dma(Speed* speed);
 int load_hdd(Speed* speed, const char* path);
 int load_hdd_id(Speed* speed, const char* path);
 int load_flash(Speed* speed, const char* path);

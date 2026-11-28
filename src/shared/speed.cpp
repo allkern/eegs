@@ -87,7 +87,11 @@ uint64_t read8(Speed* speed, uint32_t addr) {
         case 0x002e: return eeprom::read(speed->eeprom);
     }
 
-    return 0;
+    if (addr & 1) {
+        return 0;
+    }
+
+    return read16(speed, addr) & 0xff;
 
     // exit(1);
 }
@@ -168,6 +172,12 @@ void write8(Speed* speed, uint32_t addr, uint64_t data) {
         case 0x002e: eeprom::write(speed->eeprom, data); return;
     }
 
+    if (addr & 1) {
+        return;
+    }
+
+    write16(speed, addr, data & 0xff);
+
     // exit(1);
 }
 void write16(Speed* speed, uint32_t addr, uint64_t data) {
@@ -205,7 +215,15 @@ void write16(Speed* speed, uint32_t addr, uint64_t data) {
         case 0x0070: speed->pio_mode = data; return;
         case 0x0072: speed->mwdma_mode = data; return;
         case 0x0074: speed->udma_mode = data; return;
-        case 0x002a: speed->intr_mask = data; return;
+        case 0x002a: {
+            bool pending = speed->intr_stat & speed->intr_mask;
+
+            speed->intr_mask = data;
+
+            if (!pending && (speed->intr_stat & speed->intr_mask)) {
+                iop::intc::irq(speed->iop_intc, iop::intc::DEV9);
+            }
+        } return;
     }
 
     // iris_debug(speed, "write16 {:08x} {:04x} <-------------------------------------------", addr, (uint16_t)data); // exit(1);
@@ -234,6 +252,17 @@ void write32(Speed* speed, uint32_t addr, uint64_t data) {
     }
 
     // iris_debug(speed, "write32 {:08x} {:08x}", addr, data); // exit(1);
+}
+
+void set_dma_request(Speed* speed, void (*func)(void* udata), void* udata) {
+    speed->dma_request = func;
+    speed->dma_request_udata = udata;
+}
+
+void request_dma(Speed* speed) {
+    if (speed->dma_request) {
+        speed->dma_request(speed->dma_request_udata);
+    }
 }
 
 void send_irq(Speed* speed, uint16_t irq) {
