@@ -376,6 +376,8 @@ struct Ata {
     uint16_t command;
     uint16_t control;
 
+    bool intrq = false;
+
     uint16_t nsector_hob;
     uint16_t sector_hob;
     uint16_t lcyl_hob;
@@ -387,6 +389,10 @@ struct Ata {
 
     uint64_t pending_sectors;
     uint64_t pending_lba;
+
+    uint32_t multiple = 0;
+    uint32_t block_sectors = 1;
+    uint32_t block_left = 0;
 
     uint8_t identify[SECTOR_SIZE];
 

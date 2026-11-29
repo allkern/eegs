@@ -432,16 +432,77 @@ static bool is_dma_command(uint16_t cmd) {
     return false;
 }
 
+static void ata_raise_intrq(Ata* ata) {
+    ata->intrq = true;
+
+    if (!(ata->control & CONTROL_NIEN)) {
+        send_irq(ata->speed, INTR_ATA0);
+    }
+}
+
+static void ata_clear_intrq(Ata* ata) {
+    ata->intrq = false;
+
+    ata->speed->intr_stat &= ~INTR_ATA0;
+}
+
+static bool is_pio_write_command(uint16_t cmd) {
+    switch (cmd) {
+        case C_WRITE_SECTOR:
+        case C_WRITE_SECTOR_EXT:
+        case C_WRITE_MULTIPLE:
+        case C_WRITE_MULTIPLE_EXT:
+            return true;
+    }
+
+    return false;
+}
+
+static bool is_multiple_command(uint16_t cmd) {
+    switch (cmd) {
+        case C_READ_MULTIPLE:
+        case C_READ_MULTIPLE_EXT:
+        case C_WRITE_MULTIPLE:
+        case C_WRITE_MULTIPLE_EXT:
+            return true;
+    }
+
+    return false;
+}
+
+static void ata_abort(Ata* ata) {
+    ata->error |= ERR_ABORT;
+    ata->status |= STAT_ERR;
+}
+
 static void ata_finish_transfer(Ata* ata) {
     ata->status &= ~STAT_DRQ;
 
-    if (!is_dma_command(ata->command)) {
+    if (is_dma_command(ata->command)) {
+        ata->status &= ~STAT_BUSY;
+
+        ata_raise_intrq(ata);
+
         return;
     }
 
-    ata->status &= ~STAT_BUSY;
+    if (is_pio_write_command(ata->command)) {
+        ata_raise_intrq(ata);
+    }
+}
 
-    send_irq(ata->speed, INTR_ATA0);
+static void ata_next_block(Ata* ata) {
+    if (is_dma_command(ata->command)) {
+        return;
+    }
+
+    if (--ata->block_left) {
+        return;
+    }
+
+    ata->block_left = ata->block_sectors;
+
+    ata_raise_intrq(ata);
 }
 
 void ata_handle_data_overflow(Ata* ata) {
@@ -455,7 +516,9 @@ void ata_handle_data_overflow(Ata* ata) {
         case C_WRITE_DMA:
         case C_WRITE_DMA_EXT:
         case C_WRITE_SECTOR:
-        case C_WRITE_SECTOR_EXT: {
+        case C_WRITE_SECTOR_EXT:
+        case C_WRITE_MULTIPLE:
+        case C_WRITE_MULTIPLE_EXT: {
             ata->hdd.write_sector(ata->hdd.udata, ata->pending_lba++, ata->buf);
 
             ata->pending_sectors--;
@@ -465,13 +528,17 @@ void ata_handle_data_overflow(Ata* ata) {
             } else {
                 ata->buf_index = 0;
                 ata->buf_size = 512;
+
+                ata_next_block(ata);
             }
         } break;
 
         case C_READ_DMA:
         case C_READ_DMA_EXT:
         case C_READ_SECTOR:
-        case C_READ_SECTOR_EXT: {
+        case C_READ_SECTOR_EXT:
+        case C_READ_MULTIPLE:
+        case C_READ_MULTIPLE_EXT: {
             if (ata->pending_sectors == 0) {
                 ata_finish_transfer(ata);
 
@@ -484,6 +551,8 @@ void ata_handle_data_overflow(Ata* ata) {
             ata->buf_size = 512;
 
             ata->pending_sectors--;
+
+            ata_next_block(ata);
         } break;
 
         case C_SCE_SECURITY_CONTROL: {
@@ -542,8 +611,14 @@ void ata_set_lba48_result(Ata* ata, uint64_t lba) {
     ata->hcyl_hob = (lba >> 40) & 0xff;
 }
 
+static void ata_init_blocks(Ata* ata) {
+    ata->block_sectors = is_multiple_command(ata->command) ? ata->multiple : 1;
+    ata->block_left = ata->block_sectors;
+}
+
 void ata_start_read(Ata* ata, uint64_t lba, uint64_t nsectors) {
     ata_init_response(ata, SECTOR_SIZE);
+    ata_init_blocks(ata);
 
     ata->pending_lba = lba;
     ata->pending_sectors = nsectors - 1;
@@ -553,12 +628,21 @@ void ata_start_read(Ata* ata, uint64_t lba, uint64_t nsectors) {
 
 void ata_start_write(Ata* ata, uint64_t lba, uint64_t nsectors) {
     ata_init_response(ata, SECTOR_SIZE);
+    ata_init_blocks(ata);
 
     ata->pending_lba = lba;
     ata->pending_sectors = nsectors;
 }
 
 void ata_handle_command(Ata* ata, uint16_t cmd) {
+    if (is_multiple_command(cmd) && !ata->multiple) {
+        iris_debug(ata, "Multiple command {:02x} with multiple mode disabled", cmd);
+
+        ata_abort(ata);
+
+        return;
+    }
+
     switch (cmd) {
         case C_IDENTIFY_DEVICE: {
             iris_debug(ata, "IDENTIFY DEVICE");
@@ -569,41 +653,45 @@ void ata_handle_command(Ata* ata, uint16_t cmd) {
         } break;
 
         case C_READ_DMA:
-        case C_READ_SECTOR: {
+        case C_READ_SECTOR:
+        case C_READ_MULTIPLE: {
             uint64_t lba = ata_get_lba(ata);
             uint64_t nsectors = ata_get_nsectors(ata);
 
-            iris_debug(ata, "{} (LBA {} COUNT {})", cmd == C_READ_DMA ? "READ DMA" : "READ SECTOR", lba, nsectors);
+            iris_debug(ata, "READ {:02x} (LBA {} COUNT {})", cmd, lba, nsectors);
 
             ata_start_read(ata, lba, nsectors);
         } break;
 
         case C_READ_DMA_EXT:
-        case C_READ_SECTOR_EXT: {
+        case C_READ_SECTOR_EXT:
+        case C_READ_MULTIPLE_EXT: {
             uint64_t lba = ata_get_lba48(ata);
             uint64_t nsectors = ata_get_nsectors48(ata);
 
-            iris_debug(ata, "{} (LBA {} COUNT {})", cmd == C_READ_DMA_EXT ? "READ DMA EXT" : "READ SECTOR EXT", lba, nsectors);
+            iris_debug(ata, "READ EXT {:02x} (LBA {} COUNT {})", cmd, lba, nsectors);
 
             ata_start_read(ata, lba, nsectors);
         } break;
 
         case C_WRITE_DMA:
-        case C_WRITE_SECTOR: {
+        case C_WRITE_SECTOR:
+        case C_WRITE_MULTIPLE: {
             uint64_t lba = ata_get_lba(ata);
             uint64_t nsectors = ata_get_nsectors(ata);
 
-            iris_debug(ata, "{} (LBA {} COUNT {})", cmd == C_WRITE_DMA ? "WRITE DMA" : "WRITE SECTOR", lba, nsectors);
+            iris_debug(ata, "WRITE {:02x} (LBA {} COUNT {})", cmd, lba, nsectors);
 
             ata_start_write(ata, lba, nsectors);
         } break;
 
         case C_WRITE_DMA_EXT:
-        case C_WRITE_SECTOR_EXT: {
+        case C_WRITE_SECTOR_EXT:
+        case C_WRITE_MULTIPLE_EXT: {
             uint64_t lba = ata_get_lba48(ata);
             uint64_t nsectors = ata_get_nsectors48(ata);
 
-            iris_debug(ata, "{} (LBA {} COUNT {})", cmd == C_WRITE_DMA_EXT ? "WRITE DMA EXT" : "WRITE SECTOR EXT", lba, nsectors);
+            iris_debug(ata, "WRITE EXT {:02x} (LBA {} COUNT {})", cmd, lba, nsectors);
 
             ata_start_write(ata, lba, nsectors);
         } break;
@@ -623,6 +711,20 @@ void ata_handle_command(Ata* ata, uint16_t cmd) {
             iris_debug(ata, "READ NATIVE MAX ADDRESS EXT ({})", sectors);
 
             ata_set_lba48_result(ata, sectors ? sectors - 1 : 0);
+        } break;
+
+        case C_SET_MULTIPLE_MODE: {
+            uint32_t count = ata->nsector & 0xff;
+
+            iris_debug(ata, "SET MULTIPLE MODE ({})", count);
+
+            if (count > ata->identify[94] || (count & (count - 1))) {
+                ata_abort(ata);
+
+                break;
+            }
+
+            ata->multiple = count;
         } break;
 
         case C_IDLE: {
@@ -729,8 +831,8 @@ uint16_t ata_read(Ata* ata, uint32_t addr) {
         //       Reg 5C reads the same status reg as 4e but without
         //       clearing the interrupt flags
         case 0x4e: { /* iris_debug(ata, "status read {:04x}", ata->status); */
-            ata->speed->intr_stat &= ~INTR_ATA0;
-            
+            ata_clear_intrq(ata);
+
             return ata->status;
         }
 
@@ -759,7 +861,11 @@ void ata_reset_busy_event(void* udata, int overshoot) {
         return;
     }
 
-    send_irq(ata->speed, INTR_ATA0);
+    if (is_pio_write_command(ata->command) && (ata->status & STAT_DRQ)) {
+        return;
+    }
+
+    ata_raise_intrq(ata);
 }
 
 void ata_write(Ata* ata, uint32_t addr, uint64_t data) {
@@ -782,7 +888,10 @@ void ata_write(Ata* ata, uint32_t addr, uint64_t data) {
         case 0x4e: {
             ata->command = data;
 
-            ata->speed->intr_stat &= ~INTR_ATA0;
+            ata_clear_intrq(ata);
+
+            ata->error = 0;
+            ata->status &= ~STAT_ERR;
 
             ata->status |= STAT_BUSY;
 
@@ -804,7 +913,13 @@ void ata_write(Ata* ata, uint32_t addr, uint64_t data) {
             return;
         } break;
         case 0x005c: {
+            bool masked = ata->control & CONTROL_NIEN;
+
             ata->control = data & 0xff;
+
+            if (masked && !(ata->control & CONTROL_NIEN) && ata->intrq) {
+                send_irq(ata->speed, INTR_ATA0);
+            }
 
             if (data & CONTROL_SRST) {
                 // iris_debug(ata, "Software reset");
