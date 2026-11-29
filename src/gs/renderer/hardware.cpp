@@ -336,6 +336,10 @@ static Image scanout(state* ctx, const gs::PrivilegedState& state) {
 
     Vulkan::Image* granite_image = scanout.image.get();
 
+    if (!granite_image) {
+        return {};
+    }
+
     Image image;
 
     image.image = granite_image->get_image();
