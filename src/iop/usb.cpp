@@ -28,6 +28,7 @@
 #include <new>
 
 #include "usb.hpp"
+#include "bus.hpp"
 #include "usb/kbd.hpp"
 #include "usb/mouse.hpp"
 #include "usb/msd.hpp"
@@ -307,6 +308,14 @@ static void ohci_frame(void* udata, int overshoot) {
     ohci_schedule_frame(usb);
 
     if ((usb->hc_control & OHCI_CTL_HCFS) != OHCI_USB_OPERATIONAL)
+        return;
+
+    // PSBBN relies on this bit, otherwise the hci will
+    // overwrite executable code during linux boot
+    // (i.e. after the PlayStation 2 logo appears)
+    bool bus_master = usb->hw.bus->dma->dpcr2 & 0x08000000;
+
+    if (!bus_master)
         return;
 
     usb->hc_fm_number = (usb->hc_fm_number + 1) & 0xffff;

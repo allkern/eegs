@@ -31,6 +31,7 @@
 #include "mtvu.hpp"
 #include "gs/gs.hpp"
 #include "iop/cdvd.hpp"
+#include "iop/dma.hpp"
 #include "bus_decl.hpp"
 
 namespace iris::ee::bus {
@@ -331,6 +332,7 @@ uint64_t read32(void* udata, uint32_t addr) {
     MAP_MEM_READ_NS(32, 0x1E000000, 0x1E3FFFFF, bios, rom1);
     MAP_MEM_READ_NS(32, 0x1E400000, 0x1E7FFFFF, bios, rom2);
     MAP_REG_READ_NS(32, 0x1F801600, 0x1F8016FF, usb, usb);
+    MAP_REG_READ_NS(32, 0x1F801570, 0x1F801573, iop::dma, iop_dma);
     MAP_REG_READ_NS(32, 0x1F801460, 0x1F80147F, dev9, dev9);
 
     if (bus->wega_pif3 && addr >= wega::pif3::BASE && addr <= wega::pif3::END)
@@ -579,6 +581,7 @@ void write32(void* udata, uint32_t addr, uint64_t data) {
     sync_vu1_memory_access(bus, addr);
     MAP_MEM_WRITE_NS(32, 0x11008000, 0x1100FFFF, vu, vu1);
     MAP_REG_WRITE_NS(32, 0x1F801600, 0x1F8016FF, usb, usb);
+    MAP_REG_WRITE_NS(32, 0x1F801570, 0x1F801573, iop::dma, iop_dma);
     MAP_REG_WRITE_NS(32, 0x1F801460, 0x1F80147F, dev9, dev9);
 
     if (bus->wega_pif3 && addr >= wega::pif3::BASE && addr <= wega::pif3::END) {

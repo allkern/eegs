@@ -50,6 +50,7 @@
 #include "wega/pif3.hpp"
 
 namespace iris::gs { struct Gs; }
+namespace iris::iop::dma { struct Dma; }
 namespace iris::cdvd { struct Cdvd; }
 namespace iris::mtvu { struct Mtvu; }
 
@@ -73,6 +74,7 @@ struct Bus {
     // EE/IOP
     cdvd::Cdvd* cdvd;
     usb::Usb* usb;
+    iop::dma::Dma* iop_dma;
     bios::Bios* bios;
     bios::Bios* rom1;
     bios::Bios* rom2;

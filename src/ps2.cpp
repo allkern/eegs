@@ -216,6 +216,7 @@ void init(Ps2* ps2) {
     ps2->ee_bus->vu1 = ps2->vu1;
     ps2->ee_bus->cdvd = ps2->cdvd;
     ps2->ee_bus->usb = ps2->usb;
+    ps2->ee_bus->iop_dma = ps2->iop_dma;
     ps2->ee_bus->sbus = ps2->sbus;
     ps2->ee_bus->dev9 = ps2->dev9;
     ps2->ee_bus->speed = ps2->speed;
