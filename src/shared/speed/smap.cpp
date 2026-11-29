@@ -283,6 +283,10 @@ static void smap_reg_write(Smap* smap, uint32_t off, uint32_t data) {
                 smap->tx_frame_cnt = 0;
                 smap->tx_bd_index = 0;
             }
+
+            if (data & SMAP_TXFIFO_DMAEN) {
+                request_dma(smap->speed);
+            }
         } return;
 
         case SMAP_R_TXFIFO_WR_PTR: smap->tx_wr_ptr = data; return;
@@ -297,6 +301,10 @@ static void smap_reg_write(Smap* smap, uint32_t off, uint32_t data) {
                 smap->rx_wr_ptr = 0;
                 smap->rx_frame_cnt = 0;
                 smap->rx_bd_index = 0;
+            }
+
+            if (data & SMAP_RXFIFO_DMAEN) {
+                request_dma(smap->speed);
             }
         } return;
 
