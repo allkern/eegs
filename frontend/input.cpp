@@ -1005,16 +1005,18 @@ bool save_screenshot(Instance* iris, std::string path) {
 void handle_keydown_event(Instance* iris, SDL_Event* event) {
     SDL_Keycode key = event->key.key;
 
+    bool keyboard_in_use = (!iris->debug.pause) && (iris->input.usb_devices[0] == usb::USB_DEVICE_KEYBOARD || iris->input.usb_devices[1] == usb::USB_DEVICE_KEYBOARD);
+
     switch (key) {
         case SDLK_SPACE: {
-            if (ImGui::GetIO().WantTextInput)
+            if (ImGui::GetIO().WantTextInput || keyboard_in_use)
                 break;
 
             iris->debug.pause = !iris->debug.pause;
         } break;
 
         case SDLK_ESCAPE: {
-            if (event->key.repeat || ImGui::GetIO().WantTextInput || is_mapping_input())
+            if (event->key.repeat || ImGui::GetIO().WantTextInput || is_mapping_input() || keyboard_in_use)
                 break;
 
             if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
@@ -1027,33 +1029,48 @@ void handle_keydown_event(Instance* iris, SDL_Event* event) {
         } break;
 
         case SDLK_F9: {
+            if (keyboard_in_use)
+                break;
+
             vulkan::wait_idle(iris);
 
             bool saved = save_screenshot(iris);
         } break;
 
         case SDLK_F11: {
+            if (keyboard_in_use)
+                break;
+
             iris->fullscreen = !iris->fullscreen;
 
             SDL_SetWindowFullscreen(iris->window, iris->fullscreen ? true : false);
         } break;
 
         case SDLK_F10: {
+            if (keyboard_in_use)
+                break;
+
             toggle_profiling(iris);
         } break;
 
         case SDLK_F1: {
+            if (keyboard_in_use)
+                break;
+
             iris_info(&iris->log.input, "Sending poweroff signal");
             cdvd::power_off(iris->ps2->cdvd);
         } break;
 
         case SDLK_F2: {
+            if (keyboard_in_use)
+                break;
+
             iris->ps2->vu0->disable = !iris->ps2->vu0->disable;
             iris->ps2->vu1->disable = !iris->ps2->vu1->disable;
         } break;
 
         case SDLK_GRAVE: {
-            if (ImGui::GetIO().WantTextInput)
+            if (ImGui::GetIO().WantTextInput || keyboard_in_use)
                 break;
 
             bool was_vsync = iris->present_mode == render::VSYNC;
