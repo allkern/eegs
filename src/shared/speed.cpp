@@ -60,6 +60,23 @@ Speed* create(logger::Logger* logger, iop::intc::Intc* iop_intc, scheduler::Sche
     return speed;
 }
 
+void reset(Speed* speed) {
+    speed->dma_ctrl = 0;
+    speed->intr_stat = 0;
+    speed->intr_mask = 0;
+    speed->pio_dir = 0;
+    speed->pio_data = 0;
+    speed->xfr_ctrl = 0;
+    speed->unknown38 = 0;
+    speed->if_ctrl = 0;
+    speed->pio_mode = 0;
+    speed->mwdma_mode = 0;
+    speed->udma_mode = 0;
+
+    ata::reset(speed->ata);
+    smap::reset(speed->smap);
+}
+
 void destroy(Speed* speed) {
     flash::destroy(speed->flash);
     ata::destroy(speed->ata);

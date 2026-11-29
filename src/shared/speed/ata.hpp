@@ -405,6 +405,7 @@ struct Ata {
 
 Ata* create(logger::Logger* logger);
 void init(Ata* ata, Speed* speed, scheduler::Scheduler* sched);
+void reset(Ata* ata);
 int load(Ata* ata, const char* path);
 int load_security_data(Ata* ata, const char* path);
 void destroy(Ata* ata);

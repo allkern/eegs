@@ -347,6 +347,18 @@ int init(Smap* smap, Speed* speed) {
     return 1;
 }
 
+void reset(Smap* smap) {
+    tx_fn fn = smap->tx_fn;
+    void* udata = smap->tx_udata;
+    int link = smap->link;
+
+    init(smap, smap->speed);
+
+    smap->tx_fn = fn;
+    smap->tx_udata = udata;
+    smap->link = link;
+}
+
 uint64_t read8(Smap* smap, uint32_t addr) {
     return smap_reg_read(smap, addr - SMAP_REGOFF);
 }

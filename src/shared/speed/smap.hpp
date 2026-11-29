@@ -540,6 +540,7 @@ struct Smap {
 
 Smap* create(logger::Logger* logger);
 int init(Smap* smap, Speed* speed);
+void reset(Smap* smap);
 uint64_t read8(Smap* smap, uint32_t addr);
 uint64_t read16(Smap* smap, uint32_t addr);
 uint64_t read32(Smap* smap, uint32_t addr);

@@ -438,6 +438,7 @@ void reset(Ps2* ps2) {
     rainbow::reset(ps2->rainbow);
     sio2::reset(ps2->sio2);
     modchip::reset(ps2->modchip);
+    speed::reset(ps2->speed);
 
     gif::reset(ps2->gif);
     gs::reset(ps2->gs);

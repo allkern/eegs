@@ -106,6 +106,7 @@ struct Speed {
 };
 
 Speed* create(logger::Logger* logger, iop::intc::Intc* iop_intc, scheduler::Scheduler* sched);
+void reset(Speed* speed);
 void destroy(Speed* speed);
 uint64_t read8(Speed* speed, uint32_t addr);
 uint64_t read16(Speed* speed, uint32_t addr);

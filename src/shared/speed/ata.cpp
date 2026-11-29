@@ -142,6 +142,33 @@ void init(Ata* ata, Speed* speed, scheduler::Scheduler* sched) {
     ata_init_security_data(ata);
 }
 
+void reset(Ata* ata) {
+    ata->data = 0;
+    ata->error = 0;
+    ata->feature = 0;
+    ata->nsector = 1;
+    ata->sector = 1;
+    ata->lcyl = 0;
+    ata->hcyl = 0;
+    ata->select = 0;
+    ata->command = 0;
+    ata->control = 0;
+    ata->intrq = false;
+    ata->nsector_hob = 0;
+    ata->sector_hob = 0;
+    ata->lcyl_hob = 0;
+    ata->hcyl_hob = 0;
+    ata->buf_index = 0;
+    ata->buf_size = 0;
+    ata->pending_sectors = 0;
+    ata->pending_lba = 0;
+    ata->multiple = 0;
+    ata->block_sectors = 1;
+    ata->block_left = 0;
+
+    ata->status = STAT_READY | STAT_SEEK;
+}
+
 void ata_create_identify(uint8_t* buf, uint64_t sectors) {
 	memset(buf, 0, SECTOR_SIZE);
 
