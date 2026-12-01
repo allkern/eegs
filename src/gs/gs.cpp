@@ -189,6 +189,11 @@ void handle_vblank_in(void* udata, int overshoot) {
 
     gs->vblank = 1;
 
+    gs->scanout_field = gs->field;
+    gs->field++;
+    gs->hsync_count = 0;
+    gs->latched_hsync = 0;
+
     ee::timers::handle_vblank_in(gs->hw.ee_timers);
 }
 
@@ -201,6 +206,15 @@ void handle_hblank(void* udata, int overshoot) {
     hblank_event.cycles = gs->scanline_cycles * 2;
     hblank_event.name = "Hblank event";
     hblank_event.udata = gs;
+
+    // Note: gsKit's hires code basically renders strips ahead of the current
+    //       beam position and reuses strips of VRAM to optimize memory usage
+    //       (since normally a hires viewport would take up a big chunk of VRAM)
+    //       this is tricky to deal with but what we do is count hblanks and
+    //       queue sync points on VIF/VIF/VU1 uploads tied to that hblank count.
+    //       So at vblank time we collect all sync points and scanout strips based
+    //       on the data that was in VRAM at that time.
+    gs->hsync_count++;
 
     if (assert_hblank(gs)) {
         ee::intc::irq(gs->hw.ee_intc, ee::intc::GS);
@@ -444,6 +458,11 @@ void reset(Gs* gs) {
     gs->detected_video_mode = VIDEO_MODE_NTSC;
     gs->crt_timing = -1;
     gs->video_mode = gs->forced_video_mode == VIDEO_MODE_AUTO ? VIDEO_MODE_NTSC : gs->forced_video_mode;
+
+    gs->hsync_count = 0;
+    gs->latched_hsync = 0;
+    gs->field = 1;
+    gs->scanout_field = 0;
 
     update_timings(gs);
 
@@ -1155,6 +1174,16 @@ void get_privileged_state(Gs* gs, PrivilegedState* state) {
     state->imr = gs->imr;
     state->busdir = gs->busdir;
     state->siglblid = gs->siglblid;
+    state->field = gs->scanout_field;
+}
+
+void take_scanout_latch(Gs* gs, ScanoutLatch* latch) {
+    latch->field = gs->field;
+    latch->line = gs->hsync_count;
+
+    get_privileged_state(gs, &latch->state);
+
+    gs->latched_hsync = gs->hsync_count;
 }
 
 int is_display_enabled(const Gs* gs) {

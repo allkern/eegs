@@ -63,7 +63,8 @@ enum : int {
 };
 
 enum : int {
-    PATH_SCANOUT = 0x100
+    PATH_SCANOUT = 0x100,
+    PATH_SCANOUT_LATCH = gs::SCANOUT_LATCH_PATH
 };
 
 struct ScanoutRequest {

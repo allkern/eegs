@@ -267,17 +267,7 @@ void destroy(void* udata) {
     delete ctx;
 }
 
-static Image scanout(state* ctx, const gs::PrivilegedState& state) {
-    if (!state.pmode) {
-        ctx->iface.flush();
-
-        Image image = {};
-        image.image = VK_NULL_HANDLE;
-        image.view = VK_NULL_HANDLE;
-
-        return image;
-    }
-
+static void apply_privileged_state(state* ctx, const gs::PrivilegedState& state) {
     auto& priv = ctx->iface.get_priv_register_state();
 
     *((uint64_t*)&priv.pmode) = state.pmode;
@@ -299,9 +289,9 @@ static Image scanout(state* ctx, const gs::PrivilegedState& state) {
     *((uint64_t*)&priv.imr) = state.imr;
     *((uint64_t*)&priv.busdir) = state.busdir;
     *((uint64_t*)&priv.siglblid) = state.siglblid;
+}
 
-    ctx->iface.flush();
-
+static VSyncInfo get_vsync_info(state* ctx, const gs::PrivilegedState& state) {
     VSyncInfo info = {};
 
     info.phase = state.csr & (1 << 13) ? 0 : 1;
@@ -329,8 +319,37 @@ static Image scanout(state* ctx, const gs::PrivilegedState& state) {
     info.dst_stage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
     info.dst_layout = VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL;
     info.adapt_to_internal_horizontal_resolution = true;
+    info.latch_field = state.field;
 
-    ScanoutResult scanout = ctx->iface.vsync(info);
+    return info;
+}
+
+static void latch_scanout(state* ctx, const gs::ScanoutLatch& request) {
+    if (!request.state.pmode) {
+        return;
+    }
+
+    apply_privileged_state(ctx, request.state);
+
+    ctx->iface.latch_scanout(get_vsync_info(ctx, request.state), request.field, request.line);
+}
+
+static Image scanout(state* ctx, const gs::PrivilegedState& state) {
+    if (!state.pmode) {
+        ctx->iface.flush();
+
+        Image image = {};
+        image.image = VK_NULL_HANDLE;
+        image.view = VK_NULL_HANDLE;
+
+        return image;
+    }
+
+    apply_privileged_state(ctx, state);
+
+    ctx->iface.flush();
+
+    ScanoutResult scanout = ctx->iface.vsync(get_vsync_info(ctx, state));
 
     ctx->current_scanout = scanout.image;
 
@@ -439,6 +458,16 @@ void transfer(void* udata, int path, const void* data, size_t size) {
         memcpy(&request, data, sizeof(request));
 
         publish_scanout(ctx, request);
+
+        return;
+    }
+
+    if (path == PATH_SCANOUT_LATCH) {
+        gs::ScanoutLatch request;
+
+        memcpy(&request, data, sizeof(request));
+
+        latch_scanout(ctx, request);
 
         return;
     }

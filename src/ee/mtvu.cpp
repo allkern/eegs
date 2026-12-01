@@ -606,7 +606,19 @@ static void drain(Mtvu* mtvu) {
     flush_worker_logs(mtvu);
 }
 
+static void latch_scanout(Mtvu* mtvu) {
+    gs::ScanoutLatch latch;
+
+    gs::take_scanout_latch(mtvu->hw.gs, &latch);
+
+    push_backend_packet(mtvu, gs::SCANOUT_LATCH_PATH, &latch, sizeof(latch));
+}
+
 void push_vif_words(Mtvu* mtvu, const uint8_t* data, uint32_t words) {
+    if (gs::scanout_latch_due(mtvu->hw.gs)) {
+        latch_scanout(mtvu);
+    }
+
     if (words < STAGE_SPAN_WORDS) {
         stage_words(mtvu, STAGE_VIF, 0, data, words);
     } else {
@@ -633,6 +645,10 @@ void push_vif_fbrst(Mtvu* mtvu, uint32_t data) {
 }
 
 void push_gif_qwords(Mtvu* mtvu, int path, const uint8_t* data, uint32_t qwords) {
+    if (gs::scanout_latch_due(mtvu->hw.gs)) {
+        latch_scanout(mtvu);
+    }
+
     if (qwords * 4 < STAGE_SPAN_WORDS) {
         stage_words(mtvu, STAGE_GIF, path, data, qwords * 4);
     } else {
@@ -678,6 +694,10 @@ void push_backend_packet(Mtvu* mtvu, int path, const void* data, uint32_t bytes)
 }
 
 void push_vu1_execute(Mtvu* mtvu, uint32_t addr) {
+    if (gs::scanout_latch_due(mtvu->hw.gs)) {
+        latch_scanout(mtvu);
+    }
+
     flush_staged(mtvu);
 
     uint32_t start = reserve_words(mtvu, 2);

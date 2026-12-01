@@ -343,6 +343,12 @@ struct Gs {
     uint64_t siglblid;
     uint64_t csr_raised;
 
+    // Hires stuff
+    uint32_t hsync_count;
+    uint32_t latched_hsync;
+    uint64_t field;
+    uint64_t scanout_field;
+
     int finish_pending;
     int finish_cleared;
     int finish_queued;
@@ -464,9 +470,30 @@ struct PrivilegedState {
     uint64_t imr;
     uint64_t busdir;
     uint64_t siglblid;
+    uint64_t field;
+};
+
+enum : int {
+    SCANOUT_LATCH_PATH = 0x101
+};
+
+struct ScanoutLatch {
+    uint64_t field;
+    uint32_t line;
+    PrivilegedState state;
 };
 
 void get_privileged_state(Gs* gs, PrivilegedState* state);
+
+inline bool scanout_latch_due(const Gs* gs) {
+    if (gs->imr & 0x400) {
+        return false;
+    }
+
+    return gs->hsync_count > gs->latched_hsync;
+}
+
+void take_scanout_latch(Gs* gs, ScanoutLatch* latch);
 
 int write_signal(Gs* gs, uint64_t data);
 int write_finish(Gs* gs, uint64_t data);
