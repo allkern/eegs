@@ -61,6 +61,8 @@ struct Node {
 bool native();
 bool begin_bar(Instance* iris);
 void end_bar(Instance* iris);
+bool begin_popup(Instance* iris, const char* id);
+void end_popup();
 bool begin(const char* label, bool enabled = true);
 void end();
 bool item(const char* label, const char* shortcut = nullptr, bool selected = false, bool enabled = true);

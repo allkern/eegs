@@ -478,29 +478,45 @@ static void show_audio_settings_menu(Instance* iris) {
     }
 }
 
+static void show_settings_menu_items(Instance* iris) {
+    show_display_settings_menu(iris);
+
+    show_audio_settings_menu(iris);
+
+    if (menu::item(ICON_MS_DOCK_TO_BOTTOM " Show status bar", nullptr, &iris->ui.show_status_bar)) {
+        SDL_SetWindowSize(iris->window, iris->window_width, iris->window_height + get_menubar_height(iris));
+    }
+
+    if (menu::item(ICON_MS_OPEN_IN_NEW " Open data folder")) {
+        SDL_OpenURL(iris->paths.pref_path.c_str());
+    }
+
+    menu::separator();
+
+    if (menu::item(ICON_MS_MANUFACTURING " Settings...")) {
+        iris->applets.settings.show();
+    }
+}
+
 static void show_settings_menu(Instance* iris) {
-    using namespace ImGui;
-
     if (menu::begin("Settings")) {
-        show_display_settings_menu(iris);
-
-        show_audio_settings_menu(iris);
-
-        if (menu::item(ICON_MS_DOCK_TO_BOTTOM " Show status bar", nullptr, &iris->ui.show_status_bar)) {
-            SDL_SetWindowSize(iris->window, iris->window_width, iris->window_height + get_menubar_height(iris));
-        }
-
-        if (menu::item(ICON_MS_OPEN_IN_NEW " Open data folder")) {
-            SDL_OpenURL(iris->paths.pref_path.c_str());
-        }
-
-        menu::separator();
-
-        if (menu::item(ICON_MS_MANUFACTURING " Settings...")) {
-            iris->applets.settings.show();
-        }
+        show_settings_menu_items(iris);
 
         menu::end();
+    }
+}
+
+void show_context_menu(Instance* iris) {
+    if (iris->ui.open_context_menu) {
+        ImGui::OpenPopup("##contextmenu");
+
+        iris->ui.open_context_menu = false;
+    }
+
+    if (menu::begin_popup(iris, "##contextmenu")) {
+        show_settings_menu_items(iris);
+
+        menu::end_popup();
     }
 }
 

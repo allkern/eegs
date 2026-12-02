@@ -222,6 +222,7 @@ struct Instance {
         ImVec2 drop_insert_min = ImVec2(0.0f, 0.0f);
         ImVec2 drop_insert_max = ImVec2(0.0f, 0.0f);
         bool loading_file_active = false;
+        bool open_context_menu = false;
         std::string loading_target = "";
     } ui;
 
@@ -244,6 +245,11 @@ struct Instance {
         uint64_t wega_keys = 0;
         dev::mcd::Mcd* mcd[2] = { nullptr };
         int mcd_slot_type[2] = { 0 };
+        bool arcade_pointer_grab = false;
+        float pointer_sensitivity = 1.0f;
+        bool pointer_grabbed = false;
+        float pointer_x = 0.5f;
+        float pointer_y = 0.5f;
     } input;
 
     // Host audio streams and per-core mixing
@@ -516,6 +522,8 @@ int get_menubar_height(Instance* iris);
 int get_menubar_inset(Instance* iris);
 
 void show_main_menubar(Instance* iris);
+void show_context_menu(Instance* iris);
+bool guest_owns_keyboard(Instance* iris);
 void show_status_bar(Instance* iris);
 void show_fatal_error(Instance* iris);
 void show_prompts(Instance* iris);

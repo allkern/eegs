@@ -1657,10 +1657,43 @@ void show_mappings_editor(Instance* iris) {
     }
 }
 
+static const char* const pointer_mode_names[] = {
+    "Follow cursor",
+    "Grab mouse"
+};
+
+static void show_pointer_settings(Instance* iris) {
+    using namespace ImGui;
+
+    int mode = iris->input.arcade_pointer_grab ? 1 : 0;
+
+    Text("Arcade pointer mode");
+
+    SetNextItemWidth(300.0);
+
+    if (BeginCombo("##pointermode", pointer_mode_names[mode])) {
+        for (int i = 0; i < IM_ARRAYSIZE(pointer_mode_names); i++) {
+            if (imgui::Selectable(pointer_mode_names[i], i == mode)) {
+                iris->input.arcade_pointer_grab = i == 1;
+            }
+        }
+
+        EndCombo();
+    }
+
+    Spacing();
+
+    Text("Grab sensitivity");
+
+    SetNextItemWidth(300.0);
+
+    SliderFloat("##pointersensitivity", &iris->input.pointer_sensitivity, 0.1f, 4.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+}
+
 void show_input_settings(Instance* iris) {
     using namespace ImGui;
 
-    static const char* const tabs[] = { "Slot 1", "Slot 2", "Mappings" };
+    static const char* const tabs[] = { "Slot 1", "Slot 2", "Mappings", "Pointer" };
     static int tab = 0;
 
     imgui::segmented("##inputtabs", &tab, tabs, IM_ARRAYSIZE(tabs), segment_width(tabs, IM_ARRAYSIZE(tabs)));
@@ -1671,6 +1704,7 @@ void show_input_settings(Instance* iris) {
         case 0: show_controller_slot(iris, 0); break;
         case 1: show_controller_slot(iris, 1); break;
         case 2: show_mappings_editor(iris); break;
+        case 3: show_pointer_settings(iris); break;
     }
 }
 

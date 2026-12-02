@@ -1005,7 +1005,7 @@ bool save_screenshot(Instance* iris, std::string path) {
 void handle_keydown_event(Instance* iris, SDL_Event* event) {
     SDL_Keycode key = event->key.key;
 
-    bool keyboard_in_use = (!iris->debug.pause) && (iris->input.usb_devices[0] == usb::USB_DEVICE_KEYBOARD || iris->input.usb_devices[1] == usb::USB_DEVICE_KEYBOARD);
+    bool keyboard_in_use = guest_owns_keyboard(iris);
 
     switch (key) {
         case SDLK_SPACE: {

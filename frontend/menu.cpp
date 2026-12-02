@@ -41,9 +41,14 @@ static std::vector <Node> g_published;
 static std::vector <int> g_pending;
 
 static int g_depth = 0;
+static bool g_popup = false;
+
+static bool use_imgui() {
+    return !NATIVE || g_popup;
+}
 
 bool native() {
-    return NATIVE;
+    return !use_imgui();
 }
 
 void activate(int index) {
@@ -105,8 +110,32 @@ void end_bar(Instance* iris) {
     g_pending.clear();
 }
 
+bool begin_popup(Instance* iris, const char* id) {
+    ImGui::PushFont(iris->ui.font_icons);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0, 7.0));
+
+    if (ImGui::BeginPopup(id)) {
+        g_popup = true;
+
+        return true;
+    }
+
+    ImGui::PopStyleVar();
+    ImGui::PopFont();
+
+    return false;
+}
+
+void end_popup() {
+    g_popup = false;
+
+    ImGui::EndPopup();
+    ImGui::PopStyleVar();
+    ImGui::PopFont();
+}
+
 bool begin(const char* label, bool enabled) {
-    if (!NATIVE)
+    if (use_imgui())
         return imgui::BeginMenu(label, enabled);
 
     Node node;
@@ -126,7 +155,7 @@ bool begin(const char* label, bool enabled) {
 }
 
 void end() {
-    if (!NATIVE) {
+    if (use_imgui()) {
         ImGui::EndMenu();
 
         return;
@@ -136,7 +165,7 @@ void end() {
 }
 
 bool item(const char* label, const char* shortcut, bool selected, bool enabled) {
-    if (!NATIVE)
+    if (use_imgui())
         return imgui::MenuItem(label, shortcut, selected, enabled);
 
     Node node;
@@ -155,7 +184,7 @@ bool item(const char* label, const char* shortcut, bool selected, bool enabled) 
 }
 
 bool item(const char* label, const char* shortcut, bool* selected, bool enabled) {
-    if (!NATIVE)
+    if (use_imgui())
         return imgui::MenuItem(label, shortcut, selected, enabled);
 
     bool clicked = item(label, shortcut, selected && *selected, enabled);
@@ -167,7 +196,7 @@ bool item(const char* label, const char* shortcut, bool* selected, bool enabled)
 }
 
 void separator() {
-    if (!NATIVE) {
+    if (use_imgui()) {
         ImGui::Separator();
 
         return;

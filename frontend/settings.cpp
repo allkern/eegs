@@ -250,6 +250,10 @@ bool parse_toml_settings(Instance* iris, bool reset) {
     fe.last_extract_dir = debugger["fe_last_extract_dir"].value_or("");
     fe.last_device = debugger["fe_last_device"].value_or("");
 
+    auto input = tbl["input"];
+    iris->input.arcade_pointer_grab = input["arcade_pointer_grab"].value_or(false);
+    iris->input.pointer_sensitivity = std::clamp(input["pointer_sensitivity"].value_or(1.0f), 0.1f, 4.0f);
+
     auto usb = tbl["usb"];
     iris->input.usb_devices[0] = usb["port1_device"].value_or(usb::USB_DEVICE_NONE);
     iris->input.usb_devices[1] = usb["port2_device"].value_or(usb::USB_DEVICE_NONE);
@@ -711,7 +715,9 @@ void save(Instance* iris) {
             { "slot1_device", iris->input.input_devices[0] ? iris->input.input_devices[0]->get_type() : 0 },
             { "slot2_device", iris->input.input_devices[1] ? iris->input.input_devices[1]->get_type() : 0 },
             { "slot1_mapping", iris->input.input_map[0] },
-            { "slot2_mapping", iris->input.input_map[1] }
+            { "slot2_mapping", iris->input.input_map[1] },
+            { "arcade_pointer_grab", iris->input.arcade_pointer_grab },
+            { "pointer_sensitivity", iris->input.pointer_sensitivity }
         } },
         { "usb", toml::table {
             { "port1_device", iris->input.usb_devices[0] },
@@ -781,7 +787,7 @@ void save(Instance* iris) {
             { "flip_y", iris->flip_y },
             { "present_mode", iris->present_mode },
             { "frame_pacing", iris->frame_pacing },
-            { "no_decorations", iris->no_decorations },
+            { "no_decorations", false },
             { "remember_window_size", iris->remember_window_size }
         } },
         { "ui", toml::table {

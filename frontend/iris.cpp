@@ -198,6 +198,127 @@ static inline void do_cycle(Instance* iris) {
     }
 }
 
+static s2x6::acjv::Acjv* get_arcade_pointer(Instance* iris) {
+    s2x6::acjv::Acjv* acjv = iris->ps2 ? iris->ps2->s2x6_acjv : nullptr;
+
+    if (!acjv) {
+        return nullptr;
+    }
+
+    if (acjv->mode != s2x6::acjv::MODE_LIGHTGUN && acjv->mode != s2x6::acjv::MODE_TOUCH) {
+        return nullptr;
+    }
+
+    return acjv;
+}
+
+static bool usb_mouse_connected(Instance* iris) {
+    return iris->input.usb_devices[0] == usb::USB_DEVICE_MOUSE ||
+           iris->input.usb_devices[1] == usb::USB_DEVICE_MOUSE;
+}
+
+static bool pointer_wants_grab(Instance* iris) {
+    if (usb_mouse_connected(iris)) {
+        return true;
+    }
+
+    return iris->input.arcade_pointer_grab && get_arcade_pointer(iris);
+}
+
+static void set_pointer_grab(Instance* iris, bool grab) {
+    if (iris->input.pointer_grabbed == grab) {
+        return;
+    }
+
+    ImGuiIO& io = ImGui::GetIO();
+
+    if (grab) {
+        io.ConfigFlags |= ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange;
+    } else {
+        io.ConfigFlags &= ~(ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange);
+    }
+
+    SDL_SetWindowRelativeMouseMode(iris->window, grab);
+
+    iris->input.pointer_grabbed = grab;
+
+    if (grab) {
+        push_info(iris, "Mouse grabbed, press Ctrl+Alt to release it");
+
+        return;
+    }
+
+    if (!get_arcade_pointer(iris) || !iris->render_width || !iris->render_height) {
+        return;
+    }
+
+    float x = std::clamp(iris->input.pointer_x, 0.0f, 1.0f);
+    float y = std::clamp(iris->input.pointer_y, 0.0f, 1.0f);
+
+    SDL_WarpMouseInWindow(iris->window,
+        iris->render_x + x * iris->render_width,
+        iris->render_y + y * iris->render_height
+    );
+}
+
+static bool host_owns_keys(Instance* iris) {
+    return usb_mouse_connected(iris) && !iris->input.pointer_grabbed;
+}
+
+bool guest_owns_keyboard(Instance* iris) {
+    if (iris->debug.pause || host_owns_keys(iris)) {
+        return false;
+    }
+
+    return iris->input.usb_devices[0] == usb::USB_DEVICE_KEYBOARD ||
+           iris->input.usb_devices[1] == usb::USB_DEVICE_KEYBOARD;
+}
+
+static void update_pointer_grab(Instance* iris) {
+    if (!iris->input.pointer_grabbed) {
+        return;
+    }
+
+    bool focused = SDL_GetWindowFlags(iris->window) & SDL_WINDOW_INPUT_FOCUS;
+    bool popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+
+    if (!pointer_wants_grab(iris) || iris->debug.pause || !focused || popup) {
+        set_pointer_grab(iris, false);
+    }
+}
+
+static void draw_pointer_crosshair(Instance* iris) {
+    if (!iris->input.pointer_grabbed || !get_arcade_pointer(iris)) {
+        return;
+    }
+
+    float x = std::clamp(iris->input.pointer_x, 0.0f, 1.0f);
+    float y = std::clamp(iris->input.pointer_y, 0.0f, 1.0f);
+
+    bool away = x != iris->input.pointer_x || y != iris->input.pointer_y;
+
+    ImVec2 origin = ImGui::GetMainViewport()->Pos;
+    ImVec2 c = ImVec2(
+        origin.x + iris->render_x + x * iris->render_width,
+        origin.y + iris->render_y + y * iris->render_height
+    );
+
+    ImDrawList* draw_list = ImGui::GetForegroundDrawList(ImGui::GetMainViewport());
+
+    float r = 9.0f;
+
+    for (int pass = 0; pass < 2; pass++) {
+        ImU32 col = pass ? IM_COL32(255, 255, 255, away ? 90 : 230) : IM_COL32(0, 0, 0, away ? 60 : 160);
+        float thickness = pass ? 1.5f : 3.5f;
+
+        draw_list->AddCircle(c, r, col, 0, thickness);
+        draw_list->AddLine(ImVec2(c.x - r * 1.8f, c.y), ImVec2(c.x - r * 0.4f, c.y), col, thickness);
+        draw_list->AddLine(ImVec2(c.x + r * 0.4f, c.y), ImVec2(c.x + r * 1.8f, c.y), col, thickness);
+        draw_list->AddLine(ImVec2(c.x, c.y - r * 1.8f), ImVec2(c.x, c.y - r * 0.4f), col, thickness);
+        draw_list->AddLine(ImVec2(c.x, c.y + r * 0.4f), ImVec2(c.x, c.y + r * 1.8f), col, thickness);
+    }
+}
+
 void update_window(Instance* iris) {
     using namespace ImGui;
 
@@ -256,15 +377,11 @@ void update_window(Instance* iris) {
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
 
-    bool usb_mouse_owns_pointer =
-        (iris->input.usb_devices[0] == usb::USB_DEVICE_MOUSE || iris->input.usb_devices[1] == usb::USB_DEVICE_MOUSE) &&
-        SDL_GetMouseFocus() == iris->window && !iris->debug.pause &&
-        !GetIO().WantCaptureMouse;
-
-    if (usb_mouse_owns_pointer)
-        SetMouseCursor(ImGuiMouseCursor_None);
+    update_pointer_grab(iris);
+    draw_pointer_crosshair(iris);
 
     show_main_menubar(iris);
+    show_context_menu(iris);
 
     DockSpaceOverViewport(0, GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
 
@@ -916,27 +1033,93 @@ static bool is_input_event(SDL_Event* event) {
 }
 
 static bool guest_owns_pointer(Instance* iris) {
-    if (iris->input.usb_devices[0] == usb::USB_DEVICE_MOUSE ||
-        iris->input.usb_devices[1] == usb::USB_DEVICE_MOUSE)
-        return true;
+    return usb_mouse_connected(iris) || get_arcade_pointer(iris);
+}
 
-    if (iris->ps2 && iris->ps2->s2x6_acjv &&
-        (iris->ps2->s2x6_acjv->mode == s2x6::acjv::MODE_LIGHTGUN ||
-         iris->ps2->s2x6_acjv->mode == s2x6::acjv::MODE_TOUCH))
-        return true;
+static void move_arcade_pointer(Instance* iris, s2x6::acjv::Acjv* acjv, float dx, float dy) {
+    float s = iris->input.pointer_sensitivity;
 
-    return false;
+    iris->input.pointer_x = std::clamp(iris->input.pointer_x + (dx * s) / iris->render_width, -0.1f, 1.1f);
+    iris->input.pointer_y = std::clamp(iris->input.pointer_y + (dy * s) / iris->render_height, -0.1f, 1.1f);
+
+    float x = iris->input.pointer_x;
+    float y = iris->input.pointer_y;
+
+    if (x < 0.0f || x > 1.0f || y < 0.0f || y > 1.0f) {
+        s2x6::acjv::set_gun_off_screen(acjv, 0);
+
+        return;
+    }
+
+    s2x6::acjv::set_gun_position(acjv, 0, x, y);
+}
+
+static bool try_grab_pointer(Instance* iris, SDL_Event* event) {
+    if (event->button.button != SDL_BUTTON_LEFT || event->button.windowID != SDL_GetWindowID(iris->window)) {
+        return false;
+    }
+
+    if (iris->debug.pause || !pointer_wants_grab(iris)) {
+        return false;
+    }
+
+    s2x6::acjv::Acjv* acjv = get_arcade_pointer(iris);
+
+    if (acjv && iris->render_width && iris->render_height) {
+        iris->input.pointer_x = std::clamp((event->button.x - iris->render_x) / (float)iris->render_width, 0.0f, 1.0f);
+        iris->input.pointer_y = std::clamp((event->button.y - iris->render_y) / (float)iris->render_height, 0.0f, 1.0f);
+
+        s2x6::acjv::set_gun_position(acjv, 0, iris->input.pointer_x, iris->input.pointer_y);
+    }
+
+    set_pointer_grab(iris, true);
+
+    return true;
+}
+
+static bool try_open_context_menu(Instance* iris, SDL_Event* event) {
+    if (event->button.button != SDL_BUTTON_RIGHT || event->button.windowID != SDL_GetWindowID(iris->window)) {
+        return false;
+    }
+
+    if (get_arcade_pointer(iris) && !iris->input.arcade_pointer_grab) {
+        return false;
+    }
+
+    iris->ui.open_context_menu = true;
+
+    return true;
+}
+
+static bool is_grab_release_event(Instance* iris, SDL_Event* event) {
+    if (!iris->input.pointer_grabbed || event->type != SDL_EVENT_KEY_DOWN || event->key.repeat) {
+        return false;
+    }
+
+    switch (event->key.key) {
+        case SDLK_LCTRL:
+        case SDLK_RCTRL:
+        case SDLK_LALT:
+        case SDLK_RALT: break;
+
+        default: return false;
+    }
+
+    SDL_Keymod mod = SDL_GetModState();
+
+    return (mod & SDL_KMOD_CTRL) && (mod & SDL_KMOD_ALT);
 }
 
 static void handle_lightgun_event(Instance* iris, SDL_Event* event) {
-    s2x6::acjv::Acjv* acjv = iris->ps2 ? iris->ps2->s2x6_acjv : nullptr;
+    s2x6::acjv::Acjv* acjv = get_arcade_pointer(iris);
 
     if (!acjv)
         return;
 
     bool touch = acjv->mode == s2x6::acjv::MODE_TOUCH;
+    bool grabbed = iris->input.pointer_grabbed;
 
-    if (acjv->mode != s2x6::acjv::MODE_LIGHTGUN && !touch)
+    if (iris->input.arcade_pointer_grab && !grabbed)
         return;
 
     switch (event->type) {
@@ -944,13 +1127,21 @@ static void handle_lightgun_event(Instance* iris, SDL_Event* event) {
             if (!iris->render_width || !iris->render_height)
                 return;
 
-            s2x6::acjv::set_gun_position(acjv, 0,
-                (event->motion.x - iris->render_x) / (float)iris->render_width,
-                (event->motion.y - iris->render_y) / (float)iris->render_height);
+            if (grabbed) {
+                move_arcade_pointer(iris, acjv, event->motion.xrel, event->motion.yrel);
+
+                break;
+            }
+
+            iris->input.pointer_x = (event->motion.x - iris->render_x) / (float)iris->render_width;
+            iris->input.pointer_y = (event->motion.y - iris->render_y) / (float)iris->render_height;
+
+            s2x6::acjv::set_gun_position(acjv, 0, iris->input.pointer_x, iris->input.pointer_y);
         } break;
 
         case SDL_EVENT_WINDOW_MOUSE_LEAVE: {
-            s2x6::acjv::set_gun_off_screen(acjv, 0);
+            if (!grabbed)
+                s2x6::acjv::set_gun_off_screen(acjv, 0);
         } break;
 
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -985,17 +1176,38 @@ SDL_AppResult handle_events(Instance* iris, SDL_Event* event) {
     const bool window_focused = SDL_GetWindowFlags(iris->window) & SDL_WINDOW_INPUT_FOCUS;
     const bool key_event = event->type == SDL_EVENT_KEY_DOWN || event->type == SDL_EVENT_KEY_UP;
 
-    if (key_event && iris->ps2 && iris->ps2->usb && window_focused && !ImGui::GetIO().WantTextInput) {
+    const bool key_to_guest = event->type == SDL_EVENT_KEY_UP || !host_owns_keys(iris);
+
+    if (key_event && key_to_guest && iris->ps2 && iris->ps2->usb && window_focused && !ImGui::GetIO().WantTextInput) {
         if (event->key.scancode <= 0xE7) {
             usb::kbd_key(iris->ps2->usb, (uint8_t)event->key.scancode, event->type == SDL_EVENT_KEY_DOWN);
         }
     }
 
-    if (window_focused && !ImGui::GetIO().WantCaptureMouse) {
+    if (is_grab_release_event(iris, event)) {
+        set_pointer_grab(iris, false);
+    }
+
+    if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+        set_pointer_grab(iris, false);
+    }
+
+    const bool grabbed = iris->input.pointer_grabbed;
+    const bool pointer_free = window_focused && !ImGui::GetIO().WantCaptureMouse;
+
+    if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && !grabbed && pointer_free && try_grab_pointer(iris, event)) {
+        return SDL_APP_CONTINUE;
+    }
+
+    if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && !grabbed && pointer_free && try_open_context_menu(iris, event)) {
+        return SDL_APP_CONTINUE;
+    }
+
+    if (grabbed || pointer_free) {
         handle_lightgun_event(iris, event);
     }
 
-    if (iris->ps2 && iris->ps2->usb && window_focused && !ImGui::GetIO().WantCaptureMouse) {
+    if (iris->ps2 && iris->ps2->usb && grabbed) {
         switch (event->type) {
             case SDL_EVENT_MOUSE_MOTION: {
                 usb::mouse_move(iris->ps2->usb, (int)event->motion.xrel, (int)event->motion.yrel, 0);

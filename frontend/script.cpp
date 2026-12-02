@@ -35,6 +35,8 @@
 #include <vector>
 
 #include "iris.hpp"
+#include "emu.hpp"
+#include "iop/usb.hpp"
 #include "ee/ee_def.hpp"
 #include "ps2.hpp"
 #include "s2x6/acjv.hpp"
@@ -63,6 +65,11 @@ struct Tap {
     int frames;
 };
 
+struct RemoteTap {
+    InputAction action;
+    int frames;
+};
+
 struct Target {
     uint8_t* ptr;
     uint32_t phys;
@@ -86,6 +93,8 @@ struct Script {
 
     std::vector <int> on_frame;
     std::vector <Tap> taps;
+    std::vector <RemoteTap> remote_taps;
+    std::vector <InputAction> remote_held;
     uint16_t pressed[2] = {};
     std::vector <std::string> screenshots;
 
@@ -245,6 +254,29 @@ static void tick_taps(Script* s) {
     apply_pads(s);
 }
 
+static void release_remote(Script* s) {
+    for (const RemoteTap& tap : s->remote_taps) {
+        input::execute_action(s->iris, tap.action, 0, 0.0f);
+    }
+
+    for (InputAction action : s->remote_held) {
+        input::execute_action(s->iris, action, 0, 0.0f);
+    }
+
+    s->remote_taps.clear();
+    s->remote_held.clear();
+}
+
+static void tick_remote_taps(Script* s) {
+    for (RemoteTap& tap : s->remote_taps) {
+        if (--tap.frames <= 0) {
+            input::execute_action(s->iris, tap.action, 0, 0.0f);
+        }
+    }
+
+    std::erase_if(s->remote_taps, [](const RemoteTap& tap) { return tap.frames <= 0; });
+}
+
 static void close_state(Script* s) {
     if (!s->L)
         return;
@@ -260,6 +292,7 @@ static void close_state(Script* s) {
     s->pressed[0] = 0;
     s->pressed[1] = 0;
 
+    release_remote(s);
     reset_pads(s);
 }
 
@@ -605,6 +638,119 @@ static const luaL_Reg mem_funcs[] = {
     { nullptr, nullptr }
 };
 
+static const char* const remote_names[] = {
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+    "up", "down", "left", "right", "enter", "return", "back",
+    "home", "menu", "title", "display", "options", "clear",
+    "circle", "cross", "triangle", "square", "start", "select",
+    "play", "stop", "pause", "prev", "next", "power", "eject",
+    nullptr
+};
+
+static const InputAction remote_actions[] = {
+    IRIS_RM_DIGIT_0, IRIS_RM_DIGIT_1, IRIS_RM_DIGIT_2, IRIS_RM_DIGIT_3, IRIS_RM_DIGIT_4,
+    IRIS_RM_DIGIT_5, IRIS_RM_DIGIT_6, IRIS_RM_DIGIT_7, IRIS_RM_DIGIT_8, IRIS_RM_DIGIT_9,
+    IRIS_RM_UP, IRIS_RM_DOWN, IRIS_RM_LEFT, IRIS_RM_RIGHT, IRIS_RM_ENTER, IRIS_RM_RETURN, IRIS_RM_RETURN,
+    IRIS_RM_HOME, IRIS_RM_MENU, IRIS_RM_TITLE, IRIS_RM_DISPLAY, IRIS_RM_TRIANGLE, IRIS_RM_CLEAR,
+    IRIS_RM_CIRCLE, IRIS_RM_CROSS, IRIS_RM_TRIANGLE, IRIS_RM_SQUARE, IRIS_RM_START, IRIS_RM_SELECT,
+    IRIS_RM_PLAY, IRIS_RM_STOP, IRIS_RM_PAUSE, IRIS_RM_PREV, IRIS_RM_NEXT, IRIS_RM_POWER, IRIS_RM_EJECT
+};
+
+static InputAction check_remote_key(lua_State* L, int arg) {
+    return remote_actions[luaL_checkoption(L, arg, nullptr, remote_names)];
+}
+
+static int l_remote_press(lua_State* L) {
+    Script* s = get(L);
+
+    InputAction action = check_remote_key(L, 1);
+
+    if (std::find(s->remote_held.begin(), s->remote_held.end(), action) == s->remote_held.end()) {
+        s->remote_held.push_back(action);
+    }
+
+    input::execute_action(s->iris, action, 0, 1.0f);
+
+    return 0;
+}
+
+static int l_remote_release(lua_State* L) {
+    Script* s = get(L);
+
+    InputAction action = check_remote_key(L, 1);
+
+    std::erase(s->remote_held, action);
+
+    input::execute_action(s->iris, action, 0, 0.0f);
+
+    return 0;
+}
+
+static int l_remote_tap(lua_State* L) {
+    Script* s = get(L);
+
+    InputAction action = check_remote_key(L, 1);
+    lua_Integer frames = luaL_optinteger(L, 2, DEFAULT_TAP_FRAMES);
+
+    luaL_argcheck(L, frames >= 1, 2, "must be at least 1");
+
+    input::execute_action(s->iris, action, 0, 1.0f);
+
+    s->remote_taps.push_back({ action, (int)frames });
+
+    return 0;
+}
+
+static int l_disc_insert(lua_State* L) {
+    Script* s = get(L);
+
+    const char* path = luaL_checkstring(L, 1);
+
+    if (emu::insert_disc(s->iris, path)) {
+        return luaL_error(L, "could not open disc \"%s\"", path);
+    }
+
+    return 0;
+}
+
+static const luaL_Reg disc_funcs[] = {
+    { "insert", l_disc_insert },
+    { nullptr, nullptr }
+};
+
+static int kbd_set(lua_State* L, int pressed) {
+    Script* s = get(L);
+
+    lua_Integer usage = luaL_checkinteger(L, 1);
+
+    luaL_argcheck(L, usage >= 0 && usage <= 0xff, 1, "must be a HID usage (0-255)");
+
+    usb::kbd_key(s->iris->ps2->usb, (uint8_t)usage, pressed);
+
+    return 0;
+}
+
+static int l_kbd_press(lua_State* L) {
+    return kbd_set(L, 1);
+}
+
+static int l_kbd_release(lua_State* L) {
+    return kbd_set(L, 0);
+}
+
+static const luaL_Reg kbd_funcs[] = {
+    { "press", l_kbd_press },
+    { "release", l_kbd_release },
+    { nullptr, nullptr }
+};
+
+static const luaL_Reg remote_funcs[] = {
+    { "press", l_remote_press },
+    { "release", l_remote_release },
+    { "tap", l_remote_tap },
+    { nullptr, nullptr }
+};
+
 static const luaL_Reg pad_funcs[] = {
     { "press", l_pad_press },
     { "release", l_pad_release },
@@ -677,6 +823,15 @@ static void open_libs(lua_State* L) {
 
     luaL_newlib(L, gun_funcs);
     lua_setfield(L, -2, "gun");
+
+    luaL_newlib(L, remote_funcs);
+    lua_setfield(L, -2, "remote");
+
+    luaL_newlib(L, disc_funcs);
+    lua_setfield(L, -2, "disc");
+
+    luaL_newlib(L, kbd_funcs);
+    lua_setfield(L, -2, "kbd");
 
     lua_setglobal(L, "iris");
 
@@ -849,6 +1004,7 @@ void frame(Instance* iris) {
     s->frame++;
 
     tick_taps(s);
+    tick_remote_taps(s);
 
     size_t count = s->on_frame.size();
 
