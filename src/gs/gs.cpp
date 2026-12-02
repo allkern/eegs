@@ -25,6 +25,7 @@
     SOFTWARE.
 */
 
+#include <algorithm>
 #include <new>
 
 #include "gs.hpp"
@@ -203,7 +204,7 @@ void handle_hblank(void* udata, int overshoot) {
     scheduler::Event hblank_event;
 
     hblank_event.callback = handle_hblank;
-    hblank_event.cycles = gs->scanline_cycles * 2;
+    hblank_event.cycles = std::max(1, (gs->scanline_cycles * 2) + overshoot);
     hblank_event.name = "Hblank event";
     hblank_event.udata = gs;
 

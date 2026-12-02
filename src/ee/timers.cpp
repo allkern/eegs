@@ -393,6 +393,11 @@ static inline void ee_timers_write_mode(Timers* timers, int t, uint32_t data) {
 
     ee_timers_update_active_mask(timers, t, timer->cue);
 
+    bool beam = t != 3 && timer->clks == 3 && timer->cue && timer->cmpe;
+
+    timers->beam_mask &= ~(1 << t);
+    timers->beam_mask |= (beam ? 1 : 0) << t;
+
     // if (t == 0)
     // iris_debug(timers, "Timer {} mode write {:08x} mode={:08x} counter={:04x} compare={:04x} clks={} gate={} gats={} gatm={} zret={} cue={} cmpe={} ovfe={}", //     t, data,
     //     timer->mode,

@@ -75,6 +75,7 @@ struct Timers {
 
     Timer timer[4];
     uint8_t active_mask;
+    uint8_t beam_mask;
     uint8_t ee_cycle_phase;
     
     // Global cycle tracking for lazy evaluation
@@ -100,5 +101,9 @@ void tick_cycles(Timers* timers, uint32_t cycles);
 void handle_hblank(Timers* timers);
 void handle_vblank_in(Timers* timers);
 void handle_vblank_out(Timers* timers);
+
+inline bool counts_beam(const Timers* timers) {
+    return timers->beam_mask != 0;
+}
 
 }

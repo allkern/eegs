@@ -615,7 +615,7 @@ static void latch_scanout(Mtvu* mtvu) {
 }
 
 void push_vif_words(Mtvu* mtvu, const uint8_t* data, uint32_t words) {
-    if (gs::scanout_latch_due(mtvu->hw.gs)) {
+    if (gs::scanout_latch_pending(mtvu->hw.gs)) {
         latch_scanout(mtvu);
     }
 
@@ -645,7 +645,7 @@ void push_vif_fbrst(Mtvu* mtvu, uint32_t data) {
 }
 
 void push_gif_qwords(Mtvu* mtvu, int path, const uint8_t* data, uint32_t qwords) {
-    if (gs::scanout_latch_due(mtvu->hw.gs)) {
+    if (gs::scanout_latch_pending(mtvu->hw.gs)) {
         latch_scanout(mtvu);
     }
 
@@ -694,7 +694,7 @@ void push_backend_packet(Mtvu* mtvu, int path, const void* data, uint32_t bytes)
 }
 
 void push_vu1_execute(Mtvu* mtvu, uint32_t addr) {
-    if (gs::scanout_latch_due(mtvu->hw.gs)) {
+    if (gs::scanout_latch_pending(mtvu->hw.gs)) {
         latch_scanout(mtvu);
     }
 

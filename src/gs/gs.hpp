@@ -485,8 +485,8 @@ struct ScanoutLatch {
 
 void get_privileged_state(Gs* gs, PrivilegedState* state);
 
-inline bool scanout_latch_due(const Gs* gs) {
-    if (gs->imr & 0x400) {
+inline bool scanout_latch_pending(const Gs* gs) {
+    if ((gs->imr & 0x400) && !ee::timers::counts_beam(gs->hw.ee_timers)) {
         return false;
     }
 
