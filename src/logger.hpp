@@ -30,6 +30,7 @@
 #include <cstddef>
 #include <string>
 #include <vector>
+#include <chrono>
 
 #include <fmt/base.h>
 #include <fmt/format.h>
@@ -54,7 +55,9 @@ struct Source {
     size_t id;
 };
 
-typedef void (*CallbackFunc)(void* udata, Level level, const Source& source, const std::string& text);
+typedef std::chrono::system_clock::time_point Timestamp;
+
+typedef void (*CallbackFunc)(void* udata, Timestamp time, Level level, const Source& source, const std::string& text);
 
 struct Callback {
     CallbackFunc func;
@@ -87,10 +90,12 @@ void log(Logger* logger, Level level, size_t source, fmt::format_string<Args...>
     if (!logger) return;
     if (level < logger->level) return;
 
+    Timestamp time = std::chrono::system_clock::now();
+
     std::string text = fmt::format(fmt, std::forward<Args>(args)...);
 
     for (const auto& callback : logger->callbacks)
-        callback.func(callback.udata, level, logger->sources[source], text);
+        callback.func(callback.udata, time, level, logger->sources[source], text);
 }
 
 inline constexpr Level LEVEL_DEBUG = Level::DEBUG;

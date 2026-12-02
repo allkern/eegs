@@ -85,6 +85,7 @@ struct GsEvent {
 };
 
 struct LogEntry {
+    logger::Timestamp time;
     logger::Level level;
     size_t source;
     std::string text;
@@ -242,12 +243,12 @@ static void apply_vu1_t_stops(Mtvu* mtvu) {
     mtvu->vu1_t_stop_func(mtvu->vu1_t_stop_udata);
 }
 
-static void queue_worker_log(void* udata, logger::Level level, const logger::Source& source, const std::string& text) {
+static void queue_worker_log(void* udata, logger::Timestamp time, logger::Level level, const logger::Source& source, const std::string& text) {
     Mtvu* mtvu = (Mtvu*)udata;
 
     std::lock_guard <std::mutex> lock(mtvu->logs_mutex);
 
-    mtvu->logs.push_back({ level, source.id, text });
+    mtvu->logs.push_back({ time, level, source.id, text });
     mtvu->logs_queued.fetch_add(1);
 }
 
@@ -268,7 +269,7 @@ static void flush_worker_logs(Mtvu* mtvu) {
 
     for (const LogEntry& entry : mtvu->flushing) {
         for (const logger::Callback& callback : callbacks) {
-            callback.func(callback.udata, entry.level, sources[entry.source], entry.text);
+            callback.func(callback.udata, entry.time, entry.level, sources[entry.source], entry.text);
         }
     }
 

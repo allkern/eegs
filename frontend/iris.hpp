@@ -540,7 +540,7 @@ void handle_drag_and_drop_event(void* udata, const char* path);
 void handle_ee_tty_event(void* udata, char c);
 void handle_iop_tty_event(void* udata, char c);
 void handle_sysmem_tty_event(void* udata, char c);
-void handle_log_event(void* udata, logger::Level level, const logger::Source& source, const std::string& text);
+void handle_log_event(void* udata, logger::Timestamp time, logger::Level level, const logger::Source& source, const std::string& text);
 
 void init_logger(Instance* iris);
 

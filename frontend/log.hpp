@@ -44,6 +44,7 @@ struct LogSource {
 };
 
 struct LogEntry {
+    logger::Timestamp time;
     logger::Level level;
     size_t source;
     std::string text;
@@ -53,6 +54,7 @@ const char* log_level_name(logger::Level level);
 const char* log_level_ansi(logger::Level level);
 ImVec4 log_level_color(logger::Level level);
 logger::Level log_level_from_name(const std::string& name);
+std::string log_format_time(logger::Timestamp time);
 
 struct Instance;
 

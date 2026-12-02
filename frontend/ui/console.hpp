@@ -49,6 +49,7 @@ struct Console : Applet {
     int min_level = 0;
     bool autoscroll = true;
     bool colorize = true;
+    bool timestamps = true;
     bool wrap = false;
     char search[128] = "";
     char source_search[64] = "";

@@ -100,6 +100,7 @@ void Console::on_render() {
         if (imgui::BeginMenu("View")) {
             imgui::MenuItem(ICON_MS_ARROW_DOWNWARD " Autoscroll", nullptr, &autoscroll);
             imgui::MenuItem(ICON_MS_PALETTE " Colorize", nullptr, &colorize);
+            imgui::MenuItem(ICON_MS_SCHEDULE " Timestamps", nullptr, &timestamps);
             imgui::MenuItem(ICON_MS_WRAP_TEXT " Wrap long lines", nullptr, &wrap);
 
             Separator();
@@ -297,6 +298,11 @@ void Console::on_render() {
         for (size_t i : visible) {
             const LogEntry& entry = iris->log_history[i];
 
+            if (timestamps) {
+                copy_buf += log_format_time(entry.time);
+                copy_buf += ' ';
+            }
+
             copy_buf += log_level_name(entry.level);
             copy_buf += ' ';
             copy_buf += source_list[entry.source].name;
@@ -316,7 +322,12 @@ void Console::on_render() {
     if (!wrap)
         flags |= ImGuiTableFlags_ScrollX;
 
-    if (BeginTable("##logtable", 3, flags)) {
+    int first = timestamps ? 1 : 0;
+
+    if (BeginTable("##logtable", first + 3, flags)) {
+        if (timestamps)
+            TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed);
+
         TableSetupColumn("Level", ImGuiTableColumnFlags_WidthFixed);
         TableSetupColumn("Source", ImGuiTableColumnFlags_WidthFixed);
         TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch);
@@ -328,7 +339,12 @@ void Console::on_render() {
 
             TableNextRow();
 
-            TableSetColumnIndex(0);
+            if (timestamps) {
+                TableSetColumnIndex(0);
+                TextDisabled("%s", log_format_time(entry.time).c_str());
+            }
+
+            TableSetColumnIndex(first);
 
             if (colorize) {
                 TextColored(log_level_color(entry.level), "%s", log_level_name(entry.level));
@@ -336,10 +352,10 @@ void Console::on_render() {
                 TextUnformatted(log_level_name(entry.level));
             }
 
-            TableSetColumnIndex(1);
+            TableSetColumnIndex(first + 1);
             TextDisabled("%s", source_list[entry.source].name.c_str());
 
-            TableSetColumnIndex(2);
+            TableSetColumnIndex(first + 2);
 
             bool tint = colorize && entry.level >= logger::LEVEL_WARNING;
 

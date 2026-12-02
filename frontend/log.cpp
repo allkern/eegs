@@ -25,9 +25,29 @@
     SOFTWARE.
 */
 
+#include <chrono>
+#include <ctime>
+
 #include "iris.hpp"
 
 namespace iris {
+
+std::string log_format_time(logger::Timestamp time) {
+    using namespace std::chrono;
+
+    std::time_t t = system_clock::to_time_t(time);
+    std::tm tm = {};
+
+#ifdef _WIN32
+    localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
+
+    long long ms = duration_cast <milliseconds> (time.time_since_epoch()).count() % 1000;
+
+    return fmt::format("{:02}:{:02}:{:02}.{:03}", tm.tm_hour, tm.tm_min, tm.tm_sec, ms);
+}
 
 const char* log_level_name(logger::Level level) {
     switch (level) {
@@ -85,7 +105,7 @@ void log_write_file(Instance* iris, const LogEntry& entry) {
 
     const char* name = entry.source < sources.size() ? sources[entry.source].name.c_str() : "?";
 
-    fmt::print(iris->log_file, "{:<5} {:>8}  {}\n", log_level_name(entry.level), name, entry.text);
+    fmt::print(iris->log_file, "{} {:<5} {:>8}  {}\n", log_format_time(entry.time), log_level_name(entry.level), name, entry.text);
 
     fflush(iris->log_file);
 }

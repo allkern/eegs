@@ -77,13 +77,13 @@ void handle_iop_tty_event(void* udata, char c) {
     }
 }
 
-void handle_log_event(void* udata, logger::Level level, const logger::Source& source, const std::string& text) {
+void handle_log_event(void* udata, logger::Timestamp time, logger::Level level, const logger::Source& source, const std::string& text) {
     Instance* iris = (Instance*)udata;
 
     {
         std::lock_guard <std::mutex> lock(iris->log_mutex);
 
-        iris->log_history.push_back({ level, source.id, text });
+        iris->log_history.push_back({ time, level, source.id, text });
 
         while (iris->log_history.size() > LOG_HISTORY_MAX)
             iris->log_history.pop_front();
@@ -98,11 +98,13 @@ void handle_log_event(void* udata, logger::Level level, const logger::Source& so
     if (iris->log_to_console) {
         FILE* stream = level >= logger::LEVEL_WARNING ? stderr : stdout;
 
+        std::string stamp = log_format_time(time);
+
         if (console_is_tty()) {
-            fmt::print(stream, "{}{:<5}\x1b[0m \x1b[38;5;244m{:>8}\x1b[0m  {}\n",
-                log_level_ansi(level), log_level_name(level), source.name, text);
+            fmt::print(stream, "\x1b[38;5;244m{}\x1b[0m {}{:<5}\x1b[0m \x1b[38;5;244m{:>8}\x1b[0m  {}\n",
+                stamp, log_level_ansi(level), log_level_name(level), source.name, text);
         } else {
-            fmt::print(stream, "{:<5} {:>8}  {}\n", log_level_name(level), source.name, text);
+            fmt::print(stream, "{} {:<5} {:>8}  {}\n", stamp, log_level_name(level), source.name, text);
         }
 
         fflush(stream);
