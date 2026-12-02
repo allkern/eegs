@@ -28,6 +28,8 @@
 #include <cstdlib>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <algorithm>
 
 #include "iris.hpp"
 
@@ -41,87 +43,140 @@
 
 namespace iris::elf {
 
-void load_symbols_from_memory(Instance* iris, char* buf) {
-    if (!buf)
-        return;
+static bool in_bounds(size_t size, uint64_t offset, uint64_t length) {
+    return offset <= size && length <= size - offset;
+}
 
-    // Clear previous symbols
-    iris->debug.symbols.clear();
-    iris->debug.strtab.clear();
+static void build_index(Instance* iris) {
+    std::vector <Symbol>& symbols = iris->debug.symbols;
 
-    Elf32_Ehdr* ehdr = (Elf32_Ehdr*)buf;
+    iris->debug.symbol_index.clear();
 
-    // Parse ELF header
-    if (strncmp((char*)ehdr->e_ident, "\x7f" "ELF", 4) != 0) {
+    for (size_t i = 0; i < symbols.size(); i++) {
+        auto [it, inserted] = iris->debug.symbol_index.try_emplace(symbols[i].name, i);
+
+        if (!inserted && !symbols[it->second].global && symbols[i].global) {
+            it->second = i;
+        }
+    }
+}
+
+static void replace_symbols(Instance* iris, std::vector <uint8_t> strtab, std::vector <Symbol> symbols) {
+    std::vector <std::string> breakpoint_symbols;
+
+    for (const Breakpoint& b : iris->debug.breakpoints) {
+        breakpoint_symbols.push_back(b.symbol ? b.symbol : "");
+    }
+
+    iris->debug.strtab = std::move(strtab);
+    iris->debug.symbols = std::move(symbols);
+    iris->debug.symbol_generation++;
+
+    build_index(iris);
+
+    for (size_t i = 0; i < iris->debug.breakpoints.size(); i++) {
+        Breakpoint& b = iris->debug.breakpoints[i];
+
+        if (!b.symbol) {
+            continue;
+        }
+
+        const Symbol* sym = find_symbol(iris, breakpoint_symbols[i]);
+
+        b.symbol = sym && sym->addr == b.addr ? sym->name : nullptr;
+    }
+}
+
+static bool load_symbols_from_memory(Instance* iris, const char* buf, size_t size) {
+    if (!buf || size < sizeof(Elf32_Ehdr) || memcmp(buf, "\x7f" "ELF", 4) != 0) {
         iris_error(&iris->log.elf, "Invalid ELF magic number");
 
-        return;
+        return false;
     }
 
-    // Read symbol table header
-    Elf32_Shdr* symtab = nullptr;
+    const Elf32_Ehdr* ehdr = (const Elf32_Ehdr*)buf;
+
+    if (ehdr->e_shnum && (ehdr->e_shentsize < sizeof(Elf32_Shdr) || !in_bounds(size, ehdr->e_shoff, (uint64_t)ehdr->e_shnum * ehdr->e_shentsize))) {
+        iris_error(&iris->log.elf, "Invalid section header table");
+
+        return false;
+    }
+
+    auto section = [&](int i) {
+        return (const Elf32_Shdr*)(buf + ehdr->e_shoff + (i * ehdr->e_shentsize));
+    };
+
+    const Elf32_Shdr* symtab = nullptr;
 
     for (int i = 0; i < ehdr->e_shnum; i++) {
-        Elf32_Shdr* shdr = (Elf32_Shdr*)(buf + ehdr->e_shoff + (i * ehdr->e_shentsize));
+        if (section(i)->sh_type == SHT_SYMTAB) {
+            symtab = section(i);
 
-        if ((shdr->sh_type == SHT_STRTAB) && (i != ehdr->e_shstrndx)) {
-            iris_info(&iris->log.elf, "Loading string table size={:x} offset={:x}", shdr->sh_size, shdr->sh_offset);
-
-            // Get string table
-            iris->debug.strtab.resize(shdr->sh_size);
-
-            memcpy(iris->debug.strtab.data(), buf + shdr->sh_offset, shdr->sh_size);
-        }
-
-        if (shdr->sh_type == SHT_SYMTAB) {
-            symtab = shdr;
-
-            iris_info(&iris->log.elf, "Found symbol table size={:x} offset={:x}", symtab->sh_size, symtab->sh_offset);
+            break;
         }
     }
 
-    // No symbol table present
-    if (!symtab) {
+    if (!symtab || !symtab->sh_size) {
         iris_warning(&iris->log.elf, "No symbol table found");
 
-        return;
+        replace_symbols(iris, {}, {});
+
+        return true;
     }
 
-    if (!symtab->sh_entsize) {
-        iris_error(&iris->log.elf, "Invalid symbol table entry size");
+    if (symtab->sh_entsize < sizeof(Elf32_Sym) || !in_bounds(size, symtab->sh_offset, symtab->sh_size) || symtab->sh_link >= ehdr->e_shnum) {
+        iris_error(&iris->log.elf, "Invalid symbol table");
 
-        return;
+        return false;
     }
 
-    if (!symtab->sh_size) {
-        iris_warning(&iris->log.elf, "Symbol table is empty");
+    const Elf32_Shdr* strhdr = section(symtab->sh_link);
 
-        return;
+    if (strhdr->sh_type != SHT_STRTAB || !in_bounds(size, strhdr->sh_offset, strhdr->sh_size)) {
+        iris_error(&iris->log.elf, "Invalid symbol string table");
+
+        return false;
     }
 
-    size_t symbol_count = symtab->sh_size / symtab->sh_entsize;
+    std::vector <uint8_t> strtab(buf + strhdr->sh_offset, buf + strhdr->sh_offset + strhdr->sh_size);
 
-    iris_info(&iris->log.elf, "Found symbol table with {} symbols", symbol_count);
+    strtab.push_back(0);
 
-    // Read symbol table
-    Elf32_Sym* sym;
+    std::vector <Symbol> symbols;
 
-    for (int i = 0; i < symbol_count; i++) {
-        sym = (Elf32_Sym*)(buf + symtab->sh_offset + (i * symtab->sh_entsize));
+    size_t count = symtab->sh_size / symtab->sh_entsize;
 
-        if (ELF32_ST_TYPE(sym->st_info) != STT_FUNC)
+    for (size_t i = 0; i < count; i++) {
+        const Elf32_Sym* sym = (const Elf32_Sym*)(buf + symtab->sh_offset + (i * symtab->sh_entsize));
+
+        int type = ELF32_ST_TYPE(sym->st_info);
+
+        if (type != STT_FUNC && type != STT_OBJECT) {
             continue;
+        }
+
+        if (sym->st_shndx == SHN_UNDEF || !sym->st_name || sym->st_name >= strhdr->sh_size) {
+            continue;
+        }
 
         Symbol symbol;
 
-        symbol.name = (char*)(iris->debug.strtab.data() + sym->st_name);
+        symbol.name = (char*)(strtab.data() + sym->st_name);
         symbol.addr = sym->st_value;
         symbol.size = sym->st_size;
+        symbol.func = type == STT_FUNC;
+        symbol.global = ELF32_ST_BIND(sym->st_info) != STB_LOCAL;
 
-        // printf("symbol: %s at 0x%08x\n", symbol.name, symbol.addr);
-
-        iris->debug.symbols.push_back(symbol);
+        symbols.push_back(symbol);
     }
+
+    size_t funcs = std::count_if(symbols.begin(), symbols.end(), [](const Symbol& s) { return s.func; });
+
+    iris_info(&iris->log.elf, "Loaded {} symbols ({} functions, {} data)", symbols.size(), funcs, symbols.size() - funcs);
+
+    replace_symbols(iris, std::move(strtab), std::move(symbols));
+
+    return true;
 }
 
 bool load_symbols_from_disc(Instance* iris) {
@@ -131,13 +186,21 @@ bool load_symbols_from_disc(Instance* iris) {
         return false;
     }
 
-    char* elf = iop::disc::read_boot_elf(iris->ps2->cdvd->disc, 0);
+    size_t size = 0;
 
-    load_symbols_from_memory(iris, elf);
+    char* elf = iop::disc::read_boot_elf(iris->ps2->cdvd->disc, &size);
+
+    if (!elf) {
+        replace_symbols(iris, {}, {});
+
+        return false;
+    }
+
+    bool ok = load_symbols_from_memory(iris, elf, size);
 
     free(elf);
 
-    return true;
+    return ok;
 }
 
 bool load_symbols_from_file(Instance* iris, std::string path) {
@@ -156,19 +219,52 @@ bool load_symbols_from_file(Instance* iris, std::string path) {
     }
 
     fseek(file, 0, SEEK_END);
-    size_t size = ftell(file);
+    long size = ftell(file);
     fseek(file, 0, SEEK_SET);
 
-    char* buf = new char[size];
+    if (size <= 0) {
+        fclose(file);
 
-    fread(buf, 1, size, file);
+        iris_error(&iris->log.elf, "Failed to read file {}", path.c_str());
+
+        return false;
+    }
+
+    std::vector <char> buf(size);
+
+    size_t read = fread(buf.data(), 1, buf.size(), file);
+
     fclose(file);
 
-    load_symbols_from_memory(iris, buf);
+    return load_symbols_from_memory(iris, buf.data(), read);
+}
 
-    delete[] buf;
+const Symbol* find_symbol(Instance* iris, std::string_view name) {
+    auto it = iris->debug.symbol_index.find(name);
 
-    return true;
+    if (it == iris->debug.symbol_index.end()) {
+        return nullptr;
+    }
+
+    return &iris->debug.symbols[it->second];
+}
+
+const Symbol* find_symbol_at(Instance* iris, uint32_t addr) {
+    const Symbol* best = nullptr;
+
+    for (const Symbol& sym : iris->debug.symbols) {
+        uint64_t end = (uint64_t)sym.addr + std::max <uint32_t>(sym.size, 1);
+
+        if (addr < sym.addr || addr >= end) {
+            continue;
+        }
+
+        if (!best || sym.addr > best->addr) {
+            best = &sym;
+        }
+    }
+
+    return best;
 }
 
 }

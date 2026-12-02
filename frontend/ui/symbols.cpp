@@ -97,6 +97,12 @@ static int edit_callback(ImGuiInputTextCallbackData* data) {
 void Symbols::on_render() {
     using namespace ImGui;
 
+    if (generation != iris->debug.symbol_generation) {
+        generation = iris->debug.symbol_generation;
+
+        filter(search);
+    }
+
     if (BeginMenuBar()) {
         if (imgui::BeginMenu("Settings")) {
             if (imgui::BeginMenu(ICON_MS_CROP " Sizing")) {

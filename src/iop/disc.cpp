@@ -766,7 +766,7 @@ char* get_boot_path(Disc* disc) {
     return NULL;
 }
 
-char* read_boot_elf(Disc* disc, int s) {
+char* read_boot_elf(Disc* disc, size_t* size_out) {
     char* boot_path = get_boot_path(disc);
 
     iris_debug(disc, "iso: Reading boot ELF from disc at path \'{}\'...", boot_path);
@@ -823,6 +823,10 @@ char* read_boot_elf(Disc* disc, int s) {
             char* ptr = buf;
 
             iris_debug(disc, "iso: Boot ELF found at lba={:08x} size={:08x}", lba, dir->size_le);
+
+            if (size_out) {
+                *size_out = dir->size_le;
+            }
 
             while (size > 0) {
                 if (!read_sector(disc, (unsigned char*)ptr, lba++, DISC_SS_DATA)) {

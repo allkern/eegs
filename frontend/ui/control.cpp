@@ -216,7 +216,7 @@ void show_ee_disassembly_view(Instance* iris) {
             TableSetColumnIndex(2);
 
             for (elf::Symbol& sym : iris->debug.symbols) {
-                if (sym.addr == g_ee_dis_state.pc) {
+                if (sym.func && sym.addr == g_ee_dis_state.pc) {
                     ImVec4 col = ImVec4(
                         iris->ui.codeview_color_mnemonic.Value.x,
                         iris->ui.codeview_color_mnemonic.Value.y,
@@ -609,7 +609,7 @@ void EeControl::on_render() {
         const char* func = "<unknown>";
 
         for (elf::Symbol& sym : iris->debug.symbols) {
-            if (iris->ps2->ee->pc >= sym.addr && iris->ps2->ee->pc < (sym.addr + sym.size)) {
+            if (sym.func && iris->ps2->ee->pc >= sym.addr && iris->ps2->ee->pc < (sym.addr + sym.size)) {
                 func = sym.name;
 
                 break;

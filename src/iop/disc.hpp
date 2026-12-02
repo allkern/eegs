@@ -141,7 +141,7 @@ int get_track_info(Disc* disc, int track, TrackInfo* info);
 int get_track_number(Disc* disc, uint64_t lba);
 char* get_serial(Disc* disc, char* buf);
 char* get_boot_path(Disc* disc);
-char* read_boot_elf(Disc* disc, int size);
+char* read_boot_elf(Disc* disc, size_t* size);
 void close(Disc* disc);
 
 }

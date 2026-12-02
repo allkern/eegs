@@ -292,6 +292,8 @@ struct Instance {
         int pushed_iop_count = -1;
         std::vector <elf::Symbol> symbols;
         std::vector <uint8_t> strtab;
+        std::unordered_map <std::string_view, size_t> symbol_index;
+        uint32_t symbol_generation = 0;
         gs::dump::Dump* gsdump = nullptr;
         bool gsdump_armed = false;
         int gsdump_delay_remaining = 0;

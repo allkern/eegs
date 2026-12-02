@@ -129,12 +129,10 @@ uint32_t parse_address(Instance* iris, const char* buf, const char** name) {
         return 0;
 
     if (isalpha(buf[0]) || buf[0] == '_') {
-        for (elf::Symbol& sym : iris->debug.symbols) {
-            if (strcmp(sym.name, buf) == 0) {
-                *name = sym.name;
+        if (const elf::Symbol* sym = elf::find_symbol(iris, buf)) {
+            *name = sym->name;
 
-                return sym.addr;
-            }
+            return sym->addr;
         }
     } else {
         *name = nullptr;

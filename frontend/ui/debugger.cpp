@@ -129,7 +129,7 @@ static void show_ee_toolbar(Instance* iris) {
     const char* func = "<unknown>";
 
     for (elf::Symbol& sym : iris->debug.symbols) {
-        if (iris->ps2->ee->pc >= sym.addr && iris->ps2->ee->pc < (sym.addr + sym.size)) {
+        if (sym.func && iris->ps2->ee->pc >= sym.addr && iris->ps2->ee->pc < (sym.addr + sym.size)) {
             func = sym.name;
 
             break;

@@ -68,7 +68,7 @@ static const char* get_entry_symbol(Instance* iris, uint32_t addr) {
     if (addr == 0x81fc0) return "EE Idle Thread";
 
     for (const elf::Symbol& sym : iris->debug.symbols) {
-        if ((sym.addr >= addr) && (sym.addr < (addr + sym.size))) {
+        if (sym.func && (sym.addr >= addr) && (sym.addr < (addr + sym.size))) {
             return sym.name;
         }
     }

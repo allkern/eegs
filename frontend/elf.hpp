@@ -29,6 +29,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace iris {
@@ -41,10 +42,14 @@ struct Symbol {
     char* name;
     uint32_t addr;
     uint32_t size;
+    bool func;
+    bool global;
 };
 
 bool load_symbols_from_disc(Instance* iris);
 bool load_symbols_from_file(Instance* iris, std::string path);
+const Symbol* find_symbol(Instance* iris, std::string_view name);
+const Symbol* find_symbol_at(Instance* iris, uint32_t addr);
 
 }
 

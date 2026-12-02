@@ -47,6 +47,7 @@ struct Symbols : Applet {
     void filter(const char* text);
 
     std::vector <elf::Symbol> list = {};
+    uint32_t generation = 0;
 
     char search[512] = "";
     bool use_regex = false;
