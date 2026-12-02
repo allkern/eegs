@@ -77,6 +77,12 @@ struct Target {
     bool spr;
 };
 
+struct ExecHook {
+    int id;
+    uint32_t addr;
+    int fn;
+};
+
 struct Script {
     Instance* iris = nullptr;
     lua_State* L = nullptr;
@@ -92,6 +98,8 @@ struct Script {
     bool failed = false;
 
     std::vector <int> on_frame;
+    std::vector <ExecHook> exec_hooks;
+    int next_hook_id = 1;
     std::vector <Tap> taps;
     std::vector <RemoteTap> remote_taps;
     std::vector <InputAction> remote_held;
@@ -109,6 +117,14 @@ static const char* const button_names[] = {
     "up", "right", "down", "left",
     "l2", "r2", "l1", "r1",
     "triangle", "circle", "cross", "square",
+    nullptr
+};
+
+static const char* const gpr_names[] = {
+    "zero", "at", "v0", "v1", "a0", "a1", "a2", "a3",
+    "t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7",
+    "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7",
+    "t8", "t9", "k0", "k1", "gp", "sp", "fp", "ra",
     nullptr
 };
 
@@ -288,6 +304,7 @@ static void close_state(Script* s) {
     s->wait = WAIT_NONE;
     s->wait_fn = LUA_NOREF;
     s->on_frame.clear();
+    s->exec_hooks.clear();
     s->taps.clear();
     s->pressed[0] = 0;
     s->pressed[1] = 0;
@@ -579,6 +596,62 @@ static int l_on_frame(lua_State* L) {
     return 0;
 }
 
+static int l_on_exec(lua_State* L) {
+    Script* s = get(L);
+
+    uint32_t addr = check_address(L, 1);
+
+    luaL_checktype(L, 2, LUA_TFUNCTION);
+
+    std::vector <uint32_t> addrs;
+
+    for (const ExecHook& hook : s->exec_hooks) {
+        if (std::find(addrs.begin(), addrs.end(), hook.addr) == addrs.end()) {
+            addrs.push_back(hook.addr);
+        }
+    }
+
+    bool known = std::find(addrs.begin(), addrs.end(), addr) != addrs.end();
+
+    if (!known && addrs.size() >= MAX_EXEC_BREAKPOINTS) {
+        return luaL_error(L, "too many hooked addresses (at most %d)", MAX_EXEC_BREAKPOINTS);
+    }
+
+    lua_pushvalue(L, 2);
+
+    int fn = luaL_ref(L, LUA_REGISTRYINDEX);
+
+    s->exec_hooks.push_back({ s->next_hook_id, addr, fn });
+
+    lua_pushinteger(L, s->next_hook_id++);
+
+    return 1;
+}
+
+static int l_remove_hook(lua_State* L) {
+    Script* s = get(L);
+
+    lua_Integer id = luaL_checkinteger(L, 1);
+
+    for (auto it = s->exec_hooks.begin(); it != s->exec_hooks.end(); it++) {
+        if (it->id != id) {
+            continue;
+        }
+
+        luaL_unref(L, LUA_REGISTRYINDEX, it->fn);
+
+        s->exec_hooks.erase(it);
+
+        lua_pushboolean(L, 1);
+
+        return 1;
+    }
+
+    lua_pushboolean(L, 0);
+
+    return 1;
+}
+
 static int l_screenshot(lua_State* L) {
     const char* name = luaL_optstring(L, 1, "");
 
@@ -672,6 +745,43 @@ static int l_sym_load(lua_State* L) {
     return 1;
 }
 
+static int l_ee_reg(lua_State* L) {
+    ee::Ee* ee = get(L)->iris->ps2->ee;
+
+    const char* name = luaL_checkstring(L, 1);
+
+    if (!strcmp(name, "pc")) {
+        lua_pushinteger(L, ee->pc);
+    } else if (!strcmp(name, "hi")) {
+        lua_pushinteger(L, (lua_Integer)ee->hi.u64[0]);
+    } else if (!strcmp(name, "lo")) {
+        lua_pushinteger(L, (lua_Integer)ee->lo.u64[0]);
+    } else {
+        lua_pushinteger(L, (lua_Integer)ee->r[luaL_checkoption(L, 1, nullptr, gpr_names)].u64[0]);
+    }
+
+    return 1;
+}
+
+static int l_ee_set_reg(lua_State* L) {
+    ee::Ee* ee = get(L)->iris->ps2->ee;
+
+    int r = luaL_checkoption(L, 1, nullptr, gpr_names);
+    lua_Integer value = luaL_checkinteger(L, 2);
+
+    luaL_argcheck(L, r != 0, 1, "zero can't be written");
+
+    ee->r[r].u64[0] = (uint64_t)value;
+
+    return 0;
+}
+
+static const luaL_Reg ee_funcs[] = {
+    { "reg", l_ee_reg },
+    { "set_reg", l_ee_set_reg },
+    { nullptr, nullptr }
+};
+
 static const luaL_Reg sym_funcs[] = {
     { "addr", l_sym_addr },
     { "name", l_sym_name },
@@ -684,6 +794,8 @@ static const luaL_Reg iris_funcs[] = {
     { "wait_until", l_wait_until },
     { "frame", l_frame },
     { "on_frame", l_on_frame },
+    { "on_exec", l_on_exec },
+    { "remove_hook", l_remove_hook },
     { "screenshot", l_screenshot },
     { "log", l_log },
     { "quit", l_quit },
@@ -889,6 +1001,9 @@ static void open_libs(lua_State* L) {
     luaL_newlib(L, sym_funcs);
     lua_setfield(L, -2, "sym");
 
+    luaL_newlib(L, ee_funcs);
+    lua_setfield(L, -2, "ee");
+
     luaL_newlib(L, pad_funcs);
     lua_setfield(L, -2, "pad");
 
@@ -1051,7 +1166,7 @@ State get_state(Instance* iris) {
         return STATE_IDLE;
     }
 
-    return s->done && s->on_frame.empty() ? STATE_DONE : STATE_RUNNING;
+    return s->done && s->on_frame.empty() && s->exec_hooks.empty() ? STATE_DONE : STATE_RUNNING;
 }
 
 std::string get_name(Instance* iris) {
@@ -1086,6 +1201,65 @@ void frame(Instance* iris) {
     }
 
     step_body(s);
+
+    if (s->failed) {
+        close_state(s);
+    }
+}
+
+int get_exec_hooks(Instance* iris, uint32_t* addrs, int max) {
+    Script* s = iris->script;
+
+    if (!s || !s->L) {
+        return 0;
+    }
+
+    int count = 0;
+
+    for (const ExecHook& hook : s->exec_hooks) {
+        if (count == max) {
+            break;
+        }
+
+        if (std::find(addrs, addrs + count, hook.addr) == addrs + count) {
+            addrs[count++] = hook.addr;
+        }
+    }
+
+    return count;
+}
+
+void exec_hook(Instance* iris, uint32_t pc) {
+    Script* s = iris->script;
+
+    if (!s || !s->L) {
+        return;
+    }
+
+    std::vector <int> ids;
+
+    for (const ExecHook& hook : s->exec_hooks) {
+        if (hook.addr == pc) {
+            ids.push_back(hook.id);
+        }
+    }
+
+    for (int id : ids) {
+        auto it = std::find_if(s->exec_hooks.begin(), s->exec_hooks.end(), [id](const ExecHook& hook) {
+            return hook.id == id;
+        });
+
+        if (it == s->exec_hooks.end()) {
+            continue;
+        }
+
+        lua_rawgeti(s->L, LUA_REGISTRYINDEX, it->fn);
+        lua_pushinteger(s->L, pc);
+
+        if (!call(s, 1, 0)) {
+            break;
+        }
+    }
 
     if (s->failed) {
         close_state(s);

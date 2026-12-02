@@ -56,6 +56,8 @@ std::string get_name(Instance* iris);
 std::string get_error(Instance* iris);
 uint64_t get_frame(Instance* iris);
 void frame(Instance* iris);
+int get_exec_hooks(Instance* iris, uint32_t* addrs, int max);
+void exec_hook(Instance* iris, uint32_t pc);
 SDL_AppResult flush(Instance* iris);
 
 }

@@ -145,6 +145,16 @@ static void sync_breakpoints(Instance* iris) {
         }
     }
 
+    uint32_t hook_addrs[MAX_EXEC_BREAKPOINTS];
+
+    int hooks = script::get_exec_hooks(iris, hook_addrs, MAX_EXEC_BREAKPOINTS);
+
+    for (int i = 0; i < hooks && ee_count < MAX_EXEC_BREAKPOINTS; i++) {
+        if (std::find(ee_addrs, ee_addrs + ee_count, hook_addrs[i]) == ee_addrs + ee_count) {
+            ee_addrs[ee_count++] = hook_addrs[i];
+        }
+    }
+
     if (ee_count == iris->debug.pushed_ee_count &&
         iop_count == iris->debug.pushed_iop_count &&
         !memcmp(ee_addrs, iris->debug.pushed_ee, ee_count * sizeof(uint32_t)) &&
@@ -173,8 +183,38 @@ static void resume_breakpoints(Instance* iris) {
     }
 }
 
+static bool has_ee_breakpoint(Instance* iris, uint32_t addr) {
+    for (const Breakpoint& b : iris->debug.breakpoints) {
+        if (b.enabled && b.cond_x && b.cpu == BreakpointCpu::EE && b.addr == addr) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static void run_exec_hooks(Instance* iris) {
+    ee::Ee* ee = iris->ps2->ee;
+
+    if (!ee->bp_hit) {
+        return;
+    }
+
+    script::exec_hook(iris, ee->bp_hit_pc);
+
+    if (has_ee_breakpoint(iris, ee->bp_hit_pc)) {
+        return;
+    }
+
+    ee->bp_hit = false;
+    ee->bp_skip_pc = ee->pc;
+}
+
 static inline void do_cycle(Instance* iris) {
     ps2::cycle(iris->ps2);
+
+    run_exec_hooks(iris);
+
     if (iris->debug.step_out) {
         // jr $ra
         if (iris->ps2->ee->opcode == 0x03e00008) {
