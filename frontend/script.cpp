@@ -304,11 +304,26 @@ static void address_error(lua_State* L, const char* what, uint32_t addr) {
     luaL_error(L, "address %s is %s", buf, what);
 }
 
+static uint32_t check_address(lua_State* L, int arg) {
+    if (lua_type(L, arg) != LUA_TSTRING || lua_isnumber(L, arg)) {
+        return (uint32_t)luaL_checkinteger(L, arg);
+    }
+
+    const char* name = lua_tostring(L, arg);
+    const elf::Symbol* sym = elf::find_symbol(get(L)->iris, name);
+
+    if (!sym) {
+        return (uint32_t)luaL_error(L, "unknown symbol '%s'", name);
+    }
+
+    return sym->addr;
+}
+
 static Target check_target(lua_State* L, uint32_t size) {
     Script* s = get(L);
     ps2::Ps2* ps2 = s->iris->ps2;
 
-    uint32_t addr = (uint32_t)luaL_checkinteger(L, 1);
+    uint32_t addr = check_address(L, 1);
     uint32_t seg = addr >> 28;
 
     if (seg == 0x7) {
@@ -611,6 +626,59 @@ static int l_profile(lua_State* L) {
     return 0;
 }
 
+static int l_sym_addr(lua_State* L) {
+    const char* name = luaL_checkstring(L, 1);
+    const elf::Symbol* sym = elf::find_symbol(get(L)->iris, name);
+
+    if (!sym) {
+        lua_pushnil(L);
+
+        return 1;
+    }
+
+    lua_pushinteger(L, sym->addr);
+    lua_pushinteger(L, sym->size);
+
+    return 2;
+}
+
+static int l_sym_name(lua_State* L) {
+    uint32_t addr = (uint32_t)luaL_checkinteger(L, 1);
+    const elf::Symbol* sym = elf::find_symbol_at(get(L)->iris, addr);
+
+    if (!sym) {
+        lua_pushnil(L);
+
+        return 1;
+    }
+
+    lua_pushstring(L, sym->name);
+    lua_pushinteger(L, addr - sym->addr);
+
+    return 2;
+}
+
+static int l_sym_load(lua_State* L) {
+    Instance* iris = get(L)->iris;
+
+    const char* path = luaL_checkstring(L, 1);
+
+    if (!elf::load_symbols_from_file(iris, path)) {
+        return luaL_error(L, "couldn't load symbols from \"%s\"", path);
+    }
+
+    lua_pushinteger(L, (lua_Integer)iris->debug.symbols.size());
+
+    return 1;
+}
+
+static const luaL_Reg sym_funcs[] = {
+    { "addr", l_sym_addr },
+    { "name", l_sym_name },
+    { "load", l_sym_load },
+    { nullptr, nullptr }
+};
+
 static const luaL_Reg iris_funcs[] = {
     { "wait", l_wait },
     { "wait_until", l_wait_until },
@@ -817,6 +885,9 @@ static void open_libs(lua_State* L) {
 
     luaL_newlib(L, mem_funcs);
     lua_setfield(L, -2, "mem");
+
+    luaL_newlib(L, sym_funcs);
+    lua_setfield(L, -2, "sym");
 
     luaL_newlib(L, pad_funcs);
     lua_setfield(L, -2, "pad");
