@@ -217,6 +217,15 @@ if (IRIS_ENABLE_MAGICGATE)
     )
 endif()
 
+# Packaged builds (e.g. AUR) should probably disable this
+option(IRIS_UPDATER "Build the autoupdater" ON)
+
+if (IRIS_UPDATER)
+    target_compile_definitions(iris PRIVATE IRIS_UPDATER=1)
+else()
+    target_compile_definitions(iris PRIVATE IRIS_UPDATER=0)
+endif()
+
 if (NOT APPLE AND IRIS_TARGET_X86)
     target_compile_definitions(iris PRIVATE _EE_USE_INTRINSICS)
     target_compile_options(iris PRIVATE -mssse3 -msse4.1)
@@ -281,6 +290,7 @@ target_sources(iris PRIVATE
     frontend/profiler.cpp
     frontend/elf.cpp
     frontend/net.cpp
+    frontend/update.cpp
     frontend/slirp.cpp
     frontend/notifications.cpp
     frontend/patches.cpp
@@ -459,6 +469,8 @@ target_sources(iris PRIVATE
     deps/implot/implot.cpp
     deps/ImGuiColorTextEdit/TextEditor.cpp
     deps/lz4/lib/lz4.c
+    deps/monocypher/src/monocypher.c
+    deps/monocypher/src/optional/monocypher-ed25519.c
 )
 
 target_include_directories(iris SYSTEM PRIVATE
@@ -466,6 +478,7 @@ target_include_directories(iris SYSTEM PRIVATE
     deps/ImGuiColorTextEdit
     deps/curl/include
     deps/miniz
+    deps/monocypher/src
     deps/imgui
     deps/imgui/backends
     deps/imgui_club
