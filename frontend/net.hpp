@@ -38,6 +38,7 @@ namespace iris::net {
 struct DownloadResult {
     int status;
     std::string body;
+    std::string error;
 };
 
 struct Session;

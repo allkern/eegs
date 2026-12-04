@@ -29,6 +29,27 @@
 
 namespace iris::net {
 
+#ifndef _WIN32
+static constexpr unsigned char g_cacert_data[] = {
+#embed "../res/cacert.pem"
+};
+#endif
+
+static void set_tls_options(CURL* curl) {
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
+
+#ifdef _WIN32
+    curl_easy_setopt(curl, CURLOPT_SSL_OPTIONS, (long)CURLSSLOPT_REVOKE_BEST_EFFORT);
+#else
+    curl_blob blob = { (void*)g_cacert_data, sizeof(g_cacert_data), CURL_BLOB_COPY };
+
+    curl_easy_setopt(curl, CURLOPT_CAINFO, nullptr);
+    curl_easy_setopt(curl, CURLOPT_CAPATH, nullptr);
+    curl_easy_setopt(curl, CURLOPT_CAINFO_BLOB, &blob);
+#endif
+}
+
 struct Session {
     CURL* curl = nullptr;
 };
@@ -81,17 +102,18 @@ void close_session(Session* session) {
 
 DownloadResult download(Session* session, const std::string& url) {
     if (!session) {
-        return { -1, "" };
+        return { -1, "", "couldn't create a network session" };
     }
 
     CURL* curl = session->curl;
 
     std::string data;
+    char error[CURL_ERROR_SIZE] = {};
 
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+    set_tls_options(curl);
     curl_easy_setopt(curl, CURLOPT_CA_CACHE_TIMEOUT, 604800L);
+    curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, error);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
@@ -106,12 +128,13 @@ DownloadResult download(Session* session, const std::string& url) {
     long response_code = 0;
 
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response_code);
+    curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, nullptr);
 
     if (result != CURLE_OK) {
-        return { (int)response_code, "" };
+        return { (int)response_code, "", error[0] ? error : curl_easy_strerror(result) };
     }
 
-    return { (int)response_code, std::move(data) };
+    return { (int)response_code, std::move(data), "" };
 }
 
 DownloadResult download(const std::string& url) {
