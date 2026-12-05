@@ -48,6 +48,7 @@ void cleanup();
 
 Session* open_session();
 void close_session(Session* session);
+void cancel(Session* session);
 
 DownloadResult download(Session* session, const std::string& url);
 DownloadResult download(const std::string& url);

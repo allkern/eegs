@@ -25,6 +25,8 @@
     SOFTWARE.
 */
 
+#include <atomic>
+
 #include "net.hpp"
 
 namespace iris::net {
@@ -52,7 +54,14 @@ static void set_tls_options(CURL* curl) {
 
 struct Session {
     CURL* curl = nullptr;
+    std::atomic <bool> cancelled = false;
 };
+
+static int progress_callback(void* udata, curl_off_t dltotal, curl_off_t dlnow, curl_off_t ultotal, curl_off_t ulnow) {
+    Session* session = (Session*)udata;
+
+    return session->cancelled ? 1 : 0;
+}
 
 bool init(LogSource* log) {
     CURLcode res = curl_global_init(CURL_GLOBAL_DEFAULT);
@@ -100,9 +109,21 @@ void close_session(Session* session) {
     delete session;
 }
 
+void cancel(Session* session) {
+    if (!session) {
+        return;
+    }
+
+    session->cancelled = true;
+}
+
 DownloadResult download(Session* session, const std::string& url) {
     if (!session) {
         return { -1, "", "couldn't create a network session" };
+    }
+
+    if (session->cancelled) {
+        return { -1, "", "the request was cancelled" };
     }
 
     CURL* curl = session->curl;
@@ -122,6 +143,9 @@ DownloadResult download(Session* session, const std::string& url) {
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "Iris");
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_callback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &data);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, progress_callback);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, session);
 
     CURLcode result = curl_easy_perform(curl);
 
