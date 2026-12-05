@@ -156,6 +156,7 @@ void init_logger(Instance* iris) {
     reg(iris->log.wega, "wega");
     reg(iris->log.ui, "ui");
     reg(iris->log.script, "script");
+    reg(iris->log.updater, "updater");
 }
 
 void handle_sysmem_tty_event(void* udata, char c) {

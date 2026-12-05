@@ -44,9 +44,21 @@ if (GIT_FOUND)
     if(NOT GIT_COMMIT_HASH)
         set(GIT_COMMIT_HASH "unknown-commit")
     endif()
+
+    execute_process(
+        COMMAND ${GIT_EXECUTABLE} log -1 --format=%ct
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        OUTPUT_VARIABLE GIT_COMMIT_TIME
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+    )
+    if(NOT GIT_COMMIT_TIME MATCHES "^[0-9]+$")
+        set(GIT_COMMIT_TIME 0)
+    endif()
 else()
     set(GIT_VERSION_STRING "git-not-found")
     set(GIT_COMMIT_HASH "git-not-found")
+    set(GIT_COMMIT_TIME 0)
 endif()
 
 message(STATUS "Project Version: ${GIT_VERSION_STRING}")
@@ -266,6 +278,7 @@ set_property(TARGET iris PROPERTY CXX_STANDARD 23)
 
 add_definitions("-D_IRIS_VERSION=${GIT_VERSION_STRING}")
 add_definitions("-D_IRIS_COMMIT=${GIT_COMMIT_HASH}")
+add_definitions("-D_IRIS_COMMIT_TIME=${GIT_COMMIT_TIME}")
 add_definitions("-D_IRIS_OSVERSION=${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_VERSION}")
 add_definitions("-D_IRIS_PROCESSOR=${CMAKE_SYSTEM_PROCESSOR}")
 
@@ -329,6 +342,7 @@ target_sources(iris PRIVATE
     frontend/ui/symbols.cpp
     frontend/ui/threads.cpp
     frontend/ui/timers.cpp
+    frontend/ui/updater.cpp
     frontend/ui/vu_disassembly.cpp
     src/arena.cpp
     src/ps2.cpp

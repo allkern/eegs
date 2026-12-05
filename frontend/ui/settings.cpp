@@ -2790,6 +2790,28 @@ void show_misc_settings(Instance* iris) {
     Checkbox("Warn when opening unrecognized files", &iris->ui.warn_unknown_files);
     PopStyleVar();
 
+    if (updater::supported()) {
+        imgui::section(iris, "Updates");
+
+        PushStyleVarY(ImGuiStyleVar_FramePadding, 2.0F);
+        Checkbox("Check for updates on startup", &iris->updates.check_on_startup);
+        PopStyleVar();
+
+        if (!updater::is_release_build()) {
+            TextDisabled(ICON_MS_INFO " Development builds don't check for updates on startup.");
+        }
+
+        const bool checking = updater::is_checking(iris->updates.checker);
+
+        BeginDisabled(checking);
+
+        if (Button(checking ? "Checking...###checknow" : "Check now###checknow")) {
+            request_update_check(iris, true);
+        }
+
+        EndDisabled();
+    }
+
     imgui::section(iris, "Codeview");
 
 #define SCHEME(str, id) \

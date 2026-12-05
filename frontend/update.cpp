@@ -26,10 +26,13 @@
 */
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <optional>
+#include <thread>
 
 #define TOML_EXCEPTIONS 0
 #include <toml++/toml.hpp>
@@ -47,10 +50,17 @@
 #define IRIS_UPDATER 0
 #endif
 
+#ifndef _IRIS_COMMIT_TIME
+#define _IRIS_COMMIT_TIME 0
+#endif
+
 namespace iris::updater {
 
 static constexpr const char* MANIFEST_URL = "https://github.com/allkern/iris/releases/latest/download/latest.toml";
 static constexpr const char* SIGNATURE_URL = "https://github.com/allkern/iris/releases/latest/download/latest.toml.sig";
+static constexpr const char* RELEASE_PAGE_URL = "https://github.com/allkern/iris/releases/tag/";
+static constexpr const char* COMMIT_URL = "https://github.com/allkern/iris/commit/";
+static constexpr size_t COMMIT_HASH_MAX_SIZE = 64;
 
 static const std::vector <std::string_view> trusted_keys = {
     "4bdef6e411041e5b6c5e6450dbd42c0cbb2eb955d165a8e7efa769969c64baaa",
@@ -227,6 +237,10 @@ const Version& current_version() {
     return version;
 }
 
+int64_t current_version_date() {
+    return (int64_t)_IRIS_COMMIT_TIME;
+}
+
 bool is_release_build() {
     const Version& version = current_version();
 
@@ -263,8 +277,23 @@ std::string platform_key() {
 #endif
 }
 
+bool supported() {
+    const bool has_keys = !trusted_keys.empty();
+    const bool has_platform = !platform_key().empty();
+
+    return IRIS_UPDATER && has_keys && has_platform;
+}
+
 bool enabled() {
-    return IRIS_UPDATER && is_release_build() && !trusted_keys.empty() && !platform_key().empty();
+    return supported() && is_release_build();
+}
+
+std::string release_page_url(const Manifest& manifest) {
+    return RELEASE_PAGE_URL + manifest.version_text;
+}
+
+std::string commit_url(std::string_view commit) {
+    return COMMIT_URL + std::string(commit);
 }
 
 std::string sha512_hex(const void* data, size_t size) {
@@ -309,6 +338,44 @@ bool verify_signature(std::string_view data, std::string_view signature_hex) {
     return verify_signature(data, signature_hex, trusted_keys);
 }
 
+static bool is_commit_hash(std::string_view text) {
+    const bool valid_size = !text.empty() && text.size() <= COMMIT_HASH_MAX_SIZE;
+
+    if (!valid_size) {
+        return false;
+    }
+
+    for (char c : text) {
+        const bool hex_digit = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+
+        if (!hex_digit) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static int64_t to_unix_time(const toml::date_time& date_time) {
+    const toml::date& date = date_time.date;
+    const toml::time& time = date_time.time;
+
+    std::chrono::year_month_day ymd {
+        std::chrono::year(date.year),
+        std::chrono::month(date.month),
+        std::chrono::day(date.day)
+    };
+
+    int64_t days = std::chrono::sys_days(ymd).time_since_epoch().count();
+    int64_t seconds = days * 86400 + time.hour * 3600 + time.minute * 60 + time.second;
+
+    if (date_time.offset) {
+        seconds -= (int64_t)date_time.offset->minutes * 60;
+    }
+
+    return seconds;
+}
+
 bool parse_manifest(std::string_view data, Manifest* manifest, std::string* error) {
     toml::parse_result result = toml::parse(data);
 
@@ -339,6 +406,36 @@ bool parse_manifest(std::string_view data, Manifest* manifest, std::string* erro
     out.version_text = *version;
     out.version = parse_version(*version);
     out.notes = tbl["notes"].value_or<std::string>("");
+
+    std::optional <toml::date_time> date = tbl["date"].value<toml::date_time>();
+
+    if (date) {
+        out.date = to_unix_time(*date);
+    }
+
+    if (toml::array* changelog = tbl["changelog"].as_array()) {
+        for (const toml::node& node : *changelog) {
+            const toml::table* entry = node.as_table();
+
+            if (!entry) {
+                continue;
+            }
+
+            std::optional <std::string> subject = (*entry)["subject"].value<std::string>();
+
+            if (!subject) {
+                continue;
+            }
+
+            std::string commit = (*entry)["commit"].value_or<std::string>("");
+
+            if (!is_commit_hash(commit)) {
+                commit.clear();
+            }
+
+            out.changelog.push_back({ std::move(commit), std::move(*subject) });
+        }
+    }
 
     if (!out.version.valid || out.version.commits || out.version.dirty) {
         *error = fmt::format("the manifest's version \"{}\" isn't a release version", *version);
@@ -389,17 +486,13 @@ static std::string request_error(const net::DownloadResult& result, const char* 
     return fmt::format("couldn't download the {}: HTTP {}", what, result.status);
 }
 
-bool fetch_manifest(Manifest* manifest, std::string* error) {
-    net::Session* session = net::open_session();
-
+bool fetch_manifest(net::Session* session, Manifest* manifest, std::string* error) {
     net::DownloadResult data = net::download(session, MANIFEST_URL);
     net::DownloadResult signature = { 0, "", "" };
 
     if (data.status == 200 && data.error.empty()) {
         signature = net::download(session, SIGNATURE_URL);
     }
-
-    net::close_session(session);
 
     if (data.status != 200 || !data.error.empty()) {
         *error = request_error(data, "update manifest");
@@ -426,6 +519,82 @@ bool fetch_manifest(Manifest* manifest, std::string* error) {
     }
 
     return parse_manifest(data.body, manifest, error);
+}
+
+struct Checker {
+    net::Session* session = nullptr;
+    std::thread thread;
+    std::atomic <bool> done = false;
+    bool running = false;
+    CheckResult result;
+};
+
+static void check_main(Checker* checker) {
+    CheckResult result;
+
+    result.ok = fetch_manifest(checker->session, &result.manifest, &result.error);
+
+    if (result.ok) {
+        result.available = compare_versions(result.manifest.version, current_version()) > 0;
+    }
+
+    checker->result = std::move(result);
+    checker->done = true;
+}
+
+Checker* create_checker() {
+    return new Checker();
+}
+
+void destroy_checker(Checker* checker) {
+    if (!checker) {
+        return;
+    }
+
+    if (checker->running) {
+        net::cancel(checker->session);
+
+        checker->thread.join();
+    }
+
+    net::close_session(checker->session);
+
+    delete checker;
+}
+
+bool start_check(Checker* checker) {
+    if (checker->running) {
+        return false;
+    }
+
+    if (!checker->session) {
+        checker->session = net::open_session();
+    }
+
+    checker->done = false;
+    checker->running = true;
+    checker->thread = std::thread(check_main, checker);
+
+    return true;
+}
+
+bool is_checking(Checker* checker) {
+    return checker->running;
+}
+
+bool poll_check(Checker* checker, CheckResult* result) {
+    const bool finished = checker->running && checker->done;
+
+    if (!finished) {
+        return false;
+    }
+
+    checker->thread.join();
+    checker->running = false;
+
+    *result = std::move(checker->result);
+
+    return true;
 }
 
 }

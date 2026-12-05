@@ -69,6 +69,7 @@ void create(Instance* iris) {
         &applets.vu_disassembler,
         &applets.breakpoints,
         &applets.about,
+        &applets.updater,
         &applets.compat_report,
         &applets.settings,
         &applets.pad_debugger,

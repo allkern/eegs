@@ -14,6 +14,7 @@ key="$4"
 
 manifest="$dir/latest.toml"
 signature="$dir/latest.toml.sig"
+changelog_limit=500
 
 shopt -s nullglob
 
@@ -24,10 +25,37 @@ if [ "${#zips[@]}" -eq 0 ]; then
     exit 1
 fi
 
+date=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ "$tag")
+previous=$(git describe --tags --abbrev=0 --match '0.*' "$tag^" 2> /dev/null || true)
+
+if [ -n "$previous" ]; then
+    range="$previous..$tag"
+else
+    range="$tag"
+fi
+
+toml_string() {
+    local text="$1"
+
+    text=${text//\\/\\\\}
+    text=${text//\"/\\\"}
+    text=$(printf '%s' "$text" | tr -d '\000-\037\177')
+
+    printf '"%s"' "$text"
+}
+
 {
     echo "format = 1"
     echo "version = \"$tag\""
+    echo "date = $date"
     echo "notes = \"https://github.com/$repo/releases/tag/$tag\""
+    echo "changelog = ["
+
+    git log --no-merges -n "$changelog_limit" --format=%H%x09%s "$range" | while IFS=$'\t' read -r commit subject; do
+        echo "    { commit = \"$commit\", subject = $(toml_string "$subject") },"
+    done
+
+    echo "]"
 
     for zip in "${zips[@]}"; do
         name=$(basename "$zip")

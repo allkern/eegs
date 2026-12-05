@@ -35,10 +35,16 @@
 #include <unordered_map>
 #include <vector>
 
+namespace iris::net {
+
+struct Session;
+
+}
+
 namespace iris::updater {
 
 constexpr int MANIFEST_FORMAT = 1;
-constexpr size_t MANIFEST_MAX_SIZE = 64 * 1024;
+constexpr size_t MANIFEST_MAX_SIZE = 256 * 1024;
 
 struct Version {
     std::vector <int> numbers;
@@ -54,23 +60,48 @@ struct Asset {
     std::string sha512;
 };
 
+struct ChangelogEntry {
+    std::string commit;
+    std::string subject;
+};
+
 struct Manifest {
     std::string version_text;
     Version version;
     std::string notes;
+    int64_t date = 0;
+    std::vector <ChangelogEntry> changelog;
     std::unordered_map <std::string, Asset> assets;
 };
+
+struct CheckResult {
+    bool ok = false;
+    bool available = false;
+    Manifest manifest;
+    std::string error;
+};
+
+struct Checker;
 
 Version parse_version(std::string_view text);
 int compare_versions(const Version& a, const Version& b);
 const Version& current_version();
+int64_t current_version_date();
 bool is_release_build();
+bool supported();
 bool enabled();
 std::string platform_key();
+std::string release_page_url(const Manifest& manifest);
+std::string commit_url(std::string_view commit);
 std::string sha512_hex(const void* data, size_t size);
 bool verify_signature(std::string_view data, std::string_view signature_hex, std::span <const std::string_view> keys);
 bool verify_signature(std::string_view data, std::string_view signature_hex);
 bool parse_manifest(std::string_view data, Manifest* manifest, std::string* error);
-bool fetch_manifest(Manifest* manifest, std::string* error);
+bool fetch_manifest(net::Session* session, Manifest* manifest, std::string* error);
+Checker* create_checker();
+void destroy_checker(Checker* checker);
+bool start_check(Checker* checker);
+bool is_checking(Checker* checker);
+bool poll_check(Checker* checker, CheckResult* result);
 
 }

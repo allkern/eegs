@@ -753,6 +753,25 @@ bool init(Instance* iris) {
     iris->ui.show_library = iris->library.show_on_startup && iris->loaded.empty() && iris->arcade_id.empty();
     iris->ui.show_library_saved = iris->ui.show_library;
 
+    iris->updates.checker = updater::create_checker();
+
+    // iris->updates.manifest.version_text = "0.21";
+    // iris->updates.manifest.date = updater::current_version_date() + 3 * 86400 + 5 * 3600;
+    // iris->updates.manifest.changelog = {
+    //     { "156dcd489bbf6b452f596b205c106b2c096f729c", "updater: Updater groundwork" },
+    //     { "e18a168294950d9eed6a047edfd4bef3fa684f02", "ci: Publish update manifests" },
+    //     { "1e0eb3a9c615872445e4763ce1b4b6fb98a0dab5", "net: Add TLS verification and CA cert" },
+    //     { "2378ac839cb416127b5a898c275549ab4513ce89", "lua: Add exec hooks" },
+    //     { "062839b80a74a6ee5e3d5746c42909eca400890d", "lua: Add sym table" }
+    // };
+    // iris->applets.updater.show();
+
+    const bool check_updates = iris->updates.check_on_startup && !iris->headless;
+
+    if (check_updates && updater::enabled()) {
+        request_update_check(iris, false);
+    }
+
     for (const std::string& s : iris->vk.shader_passes_pending)
         shaders::push(iris, s);
 
@@ -1703,6 +1722,7 @@ void destroy(Instance* iris) {
     if (iris->window) SDL_HideWindow(iris->window);
 
     library::destroy(iris);
+    updater::destroy_checker(iris->updates.checker);
     imgui::cleanup(iris);
     audio::close(iris);
     settings::close(iris);

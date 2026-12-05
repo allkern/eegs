@@ -692,6 +692,14 @@ static void show_help_menu(Instance* iris) {
             iris->applets.about.show();
         }
 
+        if (updater::supported()) {
+            const bool checking = updater::is_checking(iris->updates.checker);
+
+            if (menu::item(ICON_MS_UPDATE " Check for updates", nullptr, false, !checking)) {
+                request_update_check(iris, true);
+            }
+        }
+
         if (menu::item(ICON_MS_EXCLAMATION " Report an issue")) {
             SDL_OpenURL("https://github.com/allkern/iris/issues/new");
         }

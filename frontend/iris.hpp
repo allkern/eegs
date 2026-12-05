@@ -74,6 +74,7 @@
 #include "library.hpp"
 #include "applets.hpp"
 #include "cli.hpp"
+#include "update.hpp"
 
 namespace iris::gs::dump { struct Dump; }
 namespace iris::dev::ds { struct Ds; }
@@ -360,6 +361,14 @@ struct Instance {
         library::State* state = nullptr;
     } library;
 
+    struct {
+        bool check_on_startup = true;
+        std::string skipped_version = "";
+        updater::Checker* checker = nullptr;
+        bool manual = false;
+        updater::Manifest manifest;
+    } updates;
+
     Applets applets;
 
     cli::State cli;
@@ -391,6 +400,7 @@ struct Instance {
         LogSource wega;
         LogSource ui;
         LogSource script;
+        LogSource updater;
     } log;
 
     std::deque <LogEntry> log_history;
@@ -531,6 +541,7 @@ void show_fatal_error(Instance* iris);
 void show_prompts(Instance* iris);
 void request_exit_game(Instance* iris);
 void request_open_unknown_file(Instance* iris, std::string path);
+void request_update_check(Instance* iris, bool manual);
 bool is_mapping_input();
 void show_overlay(Instance* iris);
 void show_library(Instance* iris);

@@ -57,6 +57,7 @@
 #include "ui/symbols.hpp"
 #include "ui/threads.hpp"
 #include "ui/timers.hpp"
+#include "ui/updater.hpp"
 #include "ui/vu_disassembly.hpp"
 
 namespace iris {
@@ -94,6 +95,7 @@ struct Applets {
     SettingsWindow settings;
     CompatReport compat_report;
     About about;
+    Updater updater;
 
     std::vector <Applet*> all = {};
 };
