@@ -26,6 +26,7 @@
 */
 
 #include <algorithm>
+#include <bit>
 #include <cstdlib>
 #include <filesystem>
 
@@ -552,8 +553,105 @@ bool create_descriptor_pool(Instance* iris) {
     return true;
 }
 
+static uint32_t texture_mip_levels(Instance* iris, int width, int height) {
+    VkFormatProperties props;
+
+    vkGetPhysicalDeviceFormatProperties(iris->vk.physical_device, VK_FORMAT_R8G8B8A8_UNORM, &props);
+
+    const VkFormatFeatureFlags required =
+        VK_FORMAT_FEATURE_BLIT_SRC_BIT |
+        VK_FORMAT_FEATURE_BLIT_DST_BIT |
+        VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+
+    const bool can_blit = (props.optimalTilingFeatures & required) == required;
+
+    if (!can_blit) {
+        return 1;
+    }
+
+    return std::bit_width((uint32_t)(std::max)(width, height));
+}
+
+static void transition_mip_level(
+    VkCommandBuffer command_buffer, VkImage image, uint32_t level,
+    VkImageLayout old_layout, VkImageLayout new_layout,
+    VkAccessFlags src_access, VkAccessFlags dst_access,
+    VkPipelineStageFlags src_stage, VkPipelineStageFlags dst_stage
+) {
+    VkImageMemoryBarrier barrier = {};
+
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    barrier.srcAccessMask = src_access;
+    barrier.dstAccessMask = dst_access;
+    barrier.oldLayout = old_layout;
+    barrier.newLayout = new_layout;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image;
+    barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    barrier.subresourceRange.baseMipLevel = level;
+    barrier.subresourceRange.levelCount = 1;
+    barrier.subresourceRange.layerCount = 1;
+
+    vkCmdPipelineBarrier(command_buffer, src_stage, dst_stage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+}
+
+static void generate_mipmaps(VkCommandBuffer command_buffer, VkImage image, int width, int height, uint32_t levels) {
+    int32_t level_width = width;
+    int32_t level_height = height;
+
+    for (uint32_t level = 1; level < levels; level++) {
+        const int32_t next_width = (std::max)(level_width / 2, 1);
+        const int32_t next_height = (std::max)(level_height / 2, 1);
+
+        transition_mip_level(
+            command_buffer, image, level - 1,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT
+        );
+
+        VkImageBlit blit = {};
+
+        blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        blit.srcSubresource.mipLevel = level - 1;
+        blit.srcSubresource.layerCount = 1;
+        blit.srcOffsets[1] = { level_width, level_height, 1 };
+        blit.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        blit.dstSubresource.mipLevel = level;
+        blit.dstSubresource.layerCount = 1;
+        blit.dstOffsets[1] = { next_width, next_height, 1 };
+
+        vkCmdBlitImage(
+            command_buffer,
+            image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            1, &blit, VK_FILTER_LINEAR
+        );
+
+        transition_mip_level(
+            command_buffer, image, level - 1,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+        );
+
+        level_width = next_width;
+        level_height = next_height;
+    }
+
+    transition_mip_level(
+        command_buffer, image, levels - 1,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+    );
+}
+
 Texture upload_texture(Instance* iris, void* pixels, int width, int height, int stride) {
     Texture tex = {};
+
+    const uint32_t mip_levels = texture_mip_levels(iris, width, height);
 
     tex.width = width;
     tex.height = height;
@@ -584,11 +682,11 @@ Texture upload_texture(Instance* iris, void* pixels, int width, int height, int 
         info.extent.width = width;
         info.extent.height = height;
         info.extent.depth = 1;
-        info.mipLevels = 1;
+        info.mipLevels = mip_levels;
         info.arrayLayers = 1;
         info.samples = VK_SAMPLE_COUNT_1_BIT;
         info.tiling = VK_IMAGE_TILING_OPTIMAL;
-        info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
         info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         
@@ -634,7 +732,7 @@ Texture upload_texture(Instance* iris, void* pixels, int width, int height, int 
         info.viewType = VK_IMAGE_VIEW_TYPE_2D;
         info.format = VK_FORMAT_R8G8B8A8_UNORM;
         info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        info.subresourceRange.levelCount = 1;
+        info.subresourceRange.levelCount = mip_levels;
         info.subresourceRange.layerCount = 1;
         if (vkCreateImageView(iris->vk.device, &info, VK_NULL_HANDLE, &tex.image_view) != VK_SUCCESS) {
             iris_error(&iris->log.vulkan, "Failed to create image view");
@@ -741,7 +839,7 @@ Texture upload_texture(Instance* iris, void* pixels, int width, int height, int 
         copy_barrier[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         copy_barrier[0].image = tex.image;
         copy_barrier[0].subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        copy_barrier[0].subresourceRange.levelCount = 1;
+        copy_barrier[0].subresourceRange.levelCount = mip_levels;
         copy_barrier[0].subresourceRange.layerCount = 1;
         vkCmdPipelineBarrier(command_buffer, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, copy_barrier);
 
@@ -753,19 +851,7 @@ Texture upload_texture(Instance* iris, void* pixels, int width, int height, int 
         region.imageExtent.depth = 1;
         vkCmdCopyBufferToImage(command_buffer, staging_buffer, tex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 
-        VkImageMemoryBarrier use_barrier[1] = {};
-        use_barrier[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        use_barrier[0].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        use_barrier[0].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-        use_barrier[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        use_barrier[0].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        use_barrier[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        use_barrier[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        use_barrier[0].image = tex.image;
-        use_barrier[0].subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        use_barrier[0].subresourceRange.levelCount = 1;
-        use_barrier[0].subresourceRange.layerCount = 1;
-        vkCmdPipelineBarrier(command_buffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, NULL, 0, NULL, 1, use_barrier);
+        generate_mipmaps(command_buffer, tex.image, width, height, mip_levels);
     }
 
     // End command buffer
