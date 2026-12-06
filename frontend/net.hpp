@@ -27,6 +27,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 #include <curl/curl.h>
@@ -41,6 +42,11 @@ struct DownloadResult {
     std::string error;
 };
 
+struct DownloadOptions {
+    size_t max_size = 0;
+    bool long_transfer = false;
+};
+
 struct Session;
 
 bool init(LogSource* log);
@@ -49,8 +55,9 @@ void cleanup();
 Session* open_session();
 void close_session(Session* session);
 void cancel(Session* session);
+int64_t received(Session* session);
 
-DownloadResult download(Session* session, const std::string& url);
-DownloadResult download(const std::string& url);
+DownloadResult download(Session* session, const std::string& url, const DownloadOptions& options = {});
+DownloadResult download(const std::string& url, const DownloadOptions& options = {});
 
 }

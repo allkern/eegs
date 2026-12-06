@@ -52,13 +52,26 @@ static void set_tls_options(CURL* curl) {
 #endif
 }
 
+static constexpr long SHORT_TRANSFER_TIMEOUT = 60L;
+static constexpr long LOW_SPEED_LIMIT = 1024L;
+static constexpr long LOW_SPEED_TIME = 30L;
+
 struct Session {
     CURL* curl = nullptr;
     std::atomic <bool> cancelled = false;
+    std::atomic <int64_t> received = 0;
+};
+
+struct WriteState {
+    std::string* data = nullptr;
+    size_t max_size = 0;
+    bool overflow = false;
 };
 
 static int progress_callback(void* udata, curl_off_t dltotal, curl_off_t dlnow, curl_off_t ultotal, curl_off_t ulnow) {
     Session* session = (Session*)udata;
+
+    session->received = (int64_t)dlnow;
 
     return session->cancelled ? 1 : 0;
 }
@@ -79,10 +92,19 @@ void cleanup() {
     curl_global_cleanup();
 }
 
-static size_t write_callback(void* ptr, size_t size, size_t nmemb, std::string* data) {
-    data->append((char*)ptr, size * nmemb);
+static size_t write_callback(void* ptr, size_t size, size_t nmemb, WriteState* state) {
+    const size_t bytes = size * nmemb;
+    const bool limited = state->max_size != 0;
 
-    return size * nmemb;
+    if (limited && state->data->size() + bytes > state->max_size) {
+        state->overflow = true;
+
+        return 0;
+    }
+
+    state->data->append((char*)ptr, bytes);
+
+    return bytes;
 }
 
 Session* open_session() {
@@ -117,7 +139,15 @@ void cancel(Session* session) {
     session->cancelled = true;
 }
 
-DownloadResult download(Session* session, const std::string& url) {
+int64_t received(Session* session) {
+    if (!session) {
+        return 0;
+    }
+
+    return session->received;
+}
+
+DownloadResult download(Session* session, const std::string& url, const DownloadOptions& options) {
     if (!session) {
         return { -1, "", "couldn't create a network session" };
     }
@@ -131,6 +161,19 @@ DownloadResult download(Session* session, const std::string& url) {
     std::string data;
     char error[CURL_ERROR_SIZE] = {};
 
+    WriteState write_state;
+
+    write_state.data = &data;
+    write_state.max_size = options.max_size;
+
+    if (options.max_size) {
+        data.reserve(options.max_size);
+    }
+
+    session->received = 0;
+
+    const long timeout = options.long_transfer ? 0L : SHORT_TRANSFER_TIMEOUT;
+
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     set_tls_options(curl);
     curl_easy_setopt(curl, CURLOPT_CA_CACHE_TIMEOUT, 604800L);
@@ -138,11 +181,13 @@ DownloadResult download(Session* session, const std::string& url) {
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 60L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, LOW_SPEED_LIMIT);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, LOW_SPEED_TIME);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "Iris");
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_callback);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &data);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &write_state);
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, progress_callback);
     curl_easy_setopt(curl, CURLOPT_XFERINFODATA, session);
@@ -154,6 +199,10 @@ DownloadResult download(Session* session, const std::string& url) {
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response_code);
     curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, nullptr);
 
+    if (write_state.overflow) {
+        return { (int)response_code, "", "the response is larger than expected" };
+    }
+
     if (result != CURLE_OK) {
         return { (int)response_code, "", error[0] ? error : curl_easy_strerror(result) };
     }
@@ -161,10 +210,10 @@ DownloadResult download(Session* session, const std::string& url) {
     return { (int)response_code, std::move(data), "" };
 }
 
-DownloadResult download(const std::string& url) {
+DownloadResult download(const std::string& url, const DownloadOptions& options) {
     Session* session = open_session();
 
-    DownloadResult result = download(session, url);
+    DownloadResult result = download(session, url, options);
 
     close_session(session);
 
