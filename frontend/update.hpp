@@ -128,6 +128,8 @@ bool is_checking(Checker* checker);
 bool poll_check(Checker* checker, CheckResult* result);
 std::string install_blocker(const Manifest& manifest);
 void remove_leftovers();
+bool has_backup();
+bool restore_backup(std::filesystem::path* executable, std::string* error);
 Installer* create_installer();
 void destroy_installer(Installer* installer);
 bool start_install(Installer* installer, const Manifest& manifest);

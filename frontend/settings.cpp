@@ -157,6 +157,7 @@ bool parse_toml_settings(Instance* iris, bool reset) {
     auto updates = tbl["updates"];
     iris->updates.check_on_startup = updates["check_on_startup"].value_or(true);
     iris->updates.skipped_version = updates["skipped_version"].value_or("");
+    iris->updates.previous_version = updates["previous_version"].value_or("");
 
     auto host = tbl["host"];
     iris->paths.host_path = host["path"].value_or("");
@@ -865,7 +866,8 @@ void save(Instance* iris) {
         } },
         { "updates", toml::table {
             { "check_on_startup", iris->updates.check_on_startup },
-            { "skipped_version", iris->updates.skipped_version }
+            { "skipped_version", iris->updates.skipped_version },
+            { "previous_version", iris->updates.previous_version }
         } },
         { "host", toml::table {
             { "path", iris->paths.host_path },

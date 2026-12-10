@@ -317,6 +317,9 @@ void Updater::on_tick() {
         executable = install.executable;
         state = STATE_INSTALLED;
 
+        iris->updates.previous_version = STR(_IRIS_VERSION);
+        iris->updates.has_backup = false;
+
         show();
 
         return;
@@ -375,6 +378,10 @@ void Updater::start_install() {
 }
 
 void Updater::restart() {
+    request_relaunch(iris, executable);
+}
+
+void request_relaunch(Instance* iris, const std::filesystem::path& executable) {
     iris->updates.relaunch = executable;
 
     SDL_Event event = {};
@@ -382,6 +389,30 @@ void Updater::restart() {
     event.type = SDL_EVENT_QUIT;
 
     SDL_PushEvent(&event);
+}
+
+bool restore_previous_version(Instance* iris) {
+    std::filesystem::path executable;
+    std::string error;
+
+    if (!updater::restore_backup(&executable, &error)) {
+        iris_warning(&iris->log.updater, "Couldn't restore the previous version: {}", error);
+
+        push_info(iris, "Couldn't restore the previous version");
+
+        return false;
+    }
+
+    const std::string current = STR(_IRIS_VERSION);
+
+    iris_info(&iris->log.updater, "Restored the previous version, restarting");
+
+    iris->updates.skipped_version = current;
+    iris->updates.previous_version = current;
+
+    request_relaunch(iris, executable);
+
+    return true;
 }
 
 static const char* stage_text(updater::InstallStage stage) {

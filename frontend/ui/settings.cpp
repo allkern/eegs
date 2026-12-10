@@ -154,6 +154,78 @@ static void draw_reset_prompt(Instance* iris) {
     EndPopup();
 }
 
+static bool restore_prompt_pending = false;
+
+static void draw_restore_prompt(Instance* iris) {
+    using namespace ImGui;
+
+    if (restore_prompt_pending) {
+        OpenPopup("###restoreprompt");
+
+        restore_prompt_pending = false;
+    }
+
+    ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
+
+    if (GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable && !GetIO().ConfigViewportsNoDecoration) {
+        flags |= ImGuiWindowFlags_NoTitleBar;
+    }
+
+    ImGuiWindowClass window_class;
+
+    window_class.ViewportFlagsOverrideSet = ImGuiViewportFlags_NoAutoMerge;
+
+    SetNextWindowClass(&window_class);
+    SetNextWindowPos(GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5F, 0.5F));
+
+    if (!BeginPopupModal("Restore previous version###restoreprompt", nullptr, flags)) {
+        return;
+    }
+
+    const std::string& previous = iris->updates.previous_version;
+    const bool in_game = !iris->loaded.empty() || !iris->arcade_id.empty();
+
+    PushFont(iris->ui.font_heading);
+
+    if (previous.empty()) {
+        TextUnformatted("Restore the previous version?");
+    } else {
+        Text("Restore Iris %s?", previous.c_str());
+    }
+
+    PopFont();
+
+    Spacing();
+
+    Text("Iris will restart into the version you had before updating.");
+    Text("You can switch back to Iris %s the same way.", STR(_IRIS_VERSION));
+
+    if (in_game) {
+        // To-do: Add chance to show an image with a cool skull that says:
+        //        "are you sure you want to update iris?"
+        //        "all unsaved progress will be lost"
+
+        Spacing();
+        TextDisabled(ICON_MS_WARNING " All unsaved changes will be lost.");
+    }
+
+    Spacing();
+    Separator();
+    Spacing();
+
+    if (Button("Restore and restart")) {
+        restore_previous_version(iris);
+
+        CloseCurrentPopup();
+    } SameLine();
+
+    if (Button("Cancel")) {
+        CloseCurrentPopup();
+    }
+
+    EndPopup();
+}
+
 Mapping* get_input_mapping(Instance* iris, int slot) {
     if (iris->input.input_map[slot] == -1)
         return nullptr;
@@ -2797,10 +2869,6 @@ void show_misc_settings(Instance* iris) {
         Checkbox("Check for updates on startup", &iris->updates.check_on_startup);
         PopStyleVar();
 
-        if (!updater::is_release_build()) {
-            TextDisabled(ICON_MS_INFO " Development builds don't check for updates on startup.");
-        }
-
         const bool checking = updater::is_checking(iris->updates.checker);
 
         BeginDisabled(checking);
@@ -2810,6 +2878,20 @@ void show_misc_settings(Instance* iris) {
         }
 
         EndDisabled();
+
+        if (iris->updates.has_backup) {
+            const std::string& previous = iris->updates.previous_version;
+
+            std::string label = previous.empty() ?
+                std::string("Restore previous version###restore") :
+                "Restore Iris " + previous + "###restore";
+
+            SameLine();
+
+            if (Button(label.c_str())) {
+                restore_prompt_pending = true;
+            }
+        }
     }
 
     imgui::section(iris, "Codeview");
@@ -3274,6 +3356,7 @@ void SettingsWindow::on_render() {
     } EndChild();
 
     draw_reset_prompt(iris);
+    draw_restore_prompt(iris);
 }
 
 }

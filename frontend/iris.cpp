@@ -758,6 +758,8 @@ bool init(Instance* iris) {
 
     updater::remove_leftovers();
 
+    iris->updates.has_backup = updater::has_backup();
+
     // iris->updates.manifest.version_text = "0.21";
     // iris->updates.manifest.date = updater::current_version_date() + 3 * 86400 + 5 * 3600;
     // iris->updates.manifest.changelog = {

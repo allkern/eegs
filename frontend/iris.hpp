@@ -364,6 +364,8 @@ struct Instance {
     struct {
         bool check_on_startup = true;
         std::string skipped_version = "";
+        std::string previous_version = "";
+        bool has_backup = false;
         updater::Checker* checker = nullptr;
         updater::Installer* installer = nullptr;
         bool manual = false;
@@ -544,6 +546,8 @@ void show_prompts(Instance* iris);
 void request_exit_game(Instance* iris);
 void request_open_unknown_file(Instance* iris, std::string path);
 void request_update_check(Instance* iris, bool manual);
+void request_relaunch(Instance* iris, const std::filesystem::path& executable);
+bool restore_previous_version(Instance* iris);
 bool is_mapping_input();
 void show_overlay(Instance* iris);
 void show_library(Instance* iris);

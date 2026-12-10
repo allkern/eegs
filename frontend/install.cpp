@@ -540,6 +540,14 @@ static bool swap_in(const InstallTarget& target, const fs::path& staged, std::st
     return true;
 }
 
+static fs::path relaunch_path(const InstallTarget& target) {
+    if (!target.bundle) {
+        return target.path;
+    }
+
+    return target.path / "Contents" / "MacOS" / target.executable.filename();
+}
+
 static std::string lowercase(std::string text) {
     std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return (char)tolower(c); });
 
@@ -619,9 +627,7 @@ static bool install(Installer* installer, const Manifest& manifest, fs::path* ex
         return false;
     }
 
-    *executable = target.bundle ?
-        target.path / "Contents" / "MacOS" / target.executable.filename() :
-        target.path;
+    *executable = relaunch_path(target);
 
     return true;
 }
@@ -714,8 +720,72 @@ void remove_leftovers() {
         return;
     }
 
-    remove_path(with_suffix(target.path, ".old"));
     remove_path(with_suffix(target.path, ".new"));
+    remove_path(with_suffix(target.path, ".swap"));
+}
+
+bool has_backup() {
+    if (!enabled()) {
+        return false;
+    }
+
+    InstallTarget target;
+    std::string error;
+
+    if (!resolve_target(&target, &error)) {
+        return false;
+    }
+
+    std::error_code ec;
+
+    return fs::exists(with_suffix(target.path, ".old"), ec);
+}
+
+bool restore_backup(fs::path* executable, std::string* error) {
+    InstallTarget target;
+
+    if (!resolve_target(&target, error)) {
+        return false;
+    }
+
+    const fs::path backup = with_suffix(target.path, ".old");
+    const fs::path current = with_suffix(target.path, ".swap");
+
+    std::error_code ec;
+
+    if (!fs::exists(backup, ec)) {
+        *error = "there's no previous version to restore";
+
+        return false;
+    }
+
+    remove_path(current);
+
+    fs::rename(target.path, current, ec);
+
+    if (ec) {
+        *error = fmt::format("couldn't move the current version: {}", ec.message());
+
+        return false;
+    }
+
+    fs::rename(backup, target.path, ec);
+
+    if (ec) {
+        *error = fmt::format("couldn't move the previous version: {}", ec.message());
+
+        std::error_code restore_ec;
+
+        fs::rename(current, target.path, restore_ec);
+
+        return false;
+    }
+
+    fs::rename(current, backup, ec);
+
+    *executable = relaunch_path(target);
+
+    return true;
 }
 
 Installer* create_installer() {
