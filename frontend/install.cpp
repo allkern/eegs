@@ -636,8 +636,70 @@ static void install_main(Installer* installer, Manifest manifest) {
     installer->done = true;
 }
 
-bool can_install(const Manifest& manifest) {
-    return enabled() && manifest.assets.contains(platform_key());
+static bool environment_set(const char* name) {
+    const char* value = getenv(name);
+
+    return value && value[0];
+}
+
+// Flatpak and snap (which we don't distribute yet) get updated automatically
+// so we disable the updater for these
+static bool is_package_managed([[maybe_unused]] const InstallTarget& target) {
+#if defined(__linux__)
+    const bool sandboxed = environment_set("FLATPAK_ID") || environment_set("SNAP");
+    const std::string path = path_string(target.path);
+    const bool system_path = path.starts_with("/usr/") && !path.starts_with("/usr/local/");
+
+    return sandboxed || system_path;
+#else
+    return false;
+#endif
+}
+
+// macOS builds should run from the Applications folder in order to be updatable,
+// the user has to do this
+static bool is_translocated([[maybe_unused]] const InstallTarget& target) {
+#if defined(__APPLE__)
+    return path_string(target.path).find("/AppTranslocation/") != std::string::npos;
+#else
+    return false;
+#endif
+}
+
+std::string install_blocker(const Manifest& manifest) {
+    // we'll actually change this in the future, dev builds will become "canary" builds
+    // that ship for every GHA run
+    if (!enabled()) {
+        return "Updates can only be installed on release builds of Iris.";
+    }
+
+    if (!manifest.assets.contains(platform_key())) {
+        return "This release doesn't include a download for your platform.";
+    }
+
+    InstallTarget target;
+    std::string error;
+
+    if (!resolve_target(&target, &error)) {
+        // ??
+        return "Iris couldn't find where it's installed.";
+    }
+
+    if (is_package_managed(target)) {
+        return "Iris was installed by a package manager, update it from there instead.";
+    }
+
+    if (is_translocated(target)) {
+        return "Iris is running from a temporary location. Move Iris to the Applications folder to enable updates.";
+    }
+
+    if (!probe_writable(target, &error)) {
+        const std::string folder = path_string(target.path.parent_path());
+
+        return fmt::format("Iris doesn't have permission to write to {}. Can't install here.", folder);
+    }
+
+    return "";
 }
 
 void remove_leftovers() {

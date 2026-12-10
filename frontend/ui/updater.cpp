@@ -335,17 +335,33 @@ void Updater::on_tick() {
     error = install.error;
     state = STATE_FAILED;
 
+    blocker_version.clear();
+
     show();
+}
+
+void Updater::refresh_blocker() {
+    const updater::Manifest& manifest = iris->updates.manifest;
+
+    const bool stale = blocker_version != manifest.version_text;
+    const bool installing = iris->updates.installer && updater::is_installing(iris->updates.installer);
+
+    if (!stale || installing) {
+        return;
+    }
+
+    blocker = updater::install_blocker(manifest);
+    blocker_version = manifest.version_text;
+
+    if (!blocker.empty()) {
+        iris_info(&iris->log.updater, "Updates can't be installed: {}", blocker);
+    }
 }
 
 void Updater::start_install() {
     const updater::Manifest& manifest = iris->updates.manifest;
 
-    if (!updater::can_install(manifest)) {
-        SDL_OpenURL(updater::release_page_url(manifest).c_str());
-
-        open = false;
-
+    if (!blocker.empty()) {
         return;
     }
 
@@ -455,6 +471,20 @@ void Updater::render_status(float wrap_width) {
     TextLinkOpenURL("release page", updater::release_page_url(manifest).c_str());
     SameLine(0.0F, 0.0F);
     TextUnformatted(".");
+
+    const bool show_warning = state == STATE_PROMPT && !blocker.empty();
+
+    if (!show_warning) {
+        return;
+    }
+
+    NewLine();
+
+    PushStyleColor(ImGuiCol_Text, ImVec4(211.0F / 255.0f, 167.0f / 255.0f, 30.0f / 255.0f, 1.0F));
+    PushTextWrapPos(GetCursorPosX() + wrap_width);
+    TextWrapped(ICON_MS_WARNING " %s", blocker.c_str());
+    PopTextWrapPos();
+    PopStyleColor();
 }
 
 void Updater::render_footer(float button_width, bool has_changelog) {
@@ -518,9 +548,13 @@ void Updater::render_footer(float button_width, bool has_changelog) {
 
             SameLine();
 
+            BeginDisabled(!blocker.empty());
+
             if (Button("Update", button_size)) {
                 start_install();
             }
+
+            EndDisabled();
         } break;
 
         case STATE_INSTALLED: {
@@ -547,9 +581,13 @@ void Updater::render_footer(float button_width, bool has_changelog) {
 
             SameLine();
 
+            BeginDisabled(!blocker.empty());
+
             if (Button("Retry", button_size)) {
                 start_install();
             }
+
+            EndDisabled();
         } break;
 
         default: {
@@ -559,6 +597,8 @@ void Updater::render_footer(float button_width, bool has_changelog) {
 
 void Updater::on_render() {
     using namespace ImGui;
+
+    refresh_blocker();
 
     const updater::Manifest& manifest = iris->updates.manifest;
     const ImGuiStyle& style = GetStyle();

@@ -57,8 +57,11 @@ struct Updater : Applet {
     bool changelog_open = false;
     State state = STATE_PROMPT;
     std::string error;
+    std::string blocker;
+    std::string blocker_version;
     std::filesystem::path executable;
 
+    void refresh_blocker();
     void start_install();
     void restart();
     void render_status(float wrap_width);

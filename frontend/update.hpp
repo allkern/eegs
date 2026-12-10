@@ -126,7 +126,7 @@ void destroy_checker(Checker* checker);
 bool start_check(Checker* checker);
 bool is_checking(Checker* checker);
 bool poll_check(Checker* checker, CheckResult* result);
-bool can_install(const Manifest& manifest);
+std::string install_blocker(const Manifest& manifest);
 void remove_leftovers();
 Installer* create_installer();
 void destroy_installer(Installer* installer);
