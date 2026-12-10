@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <string>
@@ -68,6 +69,9 @@ static constexpr uint32_t UNIX_TYPE_SYMLINK = 0120000;
 static constexpr uint32_t UNIX_PERMISSION_MASK = 0777;
 static constexpr uint32_t DEFAULT_FILE_MODE = 0644;
 static constexpr uint32_t EXECUTABLE_MODE = 0755;
+static constexpr int RETRY_ATTEMPTS = 8;
+static constexpr std::chrono::milliseconds RETRY_FIRST_DELAY { 50 };
+static constexpr std::chrono::milliseconds RETRY_MAX_DELAY { 1000 };
 
 struct InstallTarget {
     fs::path path;
@@ -214,6 +218,40 @@ static void remove_path(const fs::path& path) {
     std::error_code ec;
 
     fs::remove_all(path, ec);
+}
+
+template <typename Operation>
+static bool with_retries(Operation operation, std::error_code& ec) {
+    std::chrono::milliseconds delay = RETRY_FIRST_DELAY;
+
+    for (int attempt = 1; ; attempt++) {
+        ec.clear();
+
+        operation(ec);
+
+        if (!ec) {
+            return true;
+        }
+
+        const bool missing = ec == std::errc::no_such_file_or_directory;
+        const bool out_of_attempts = attempt == RETRY_ATTEMPTS;
+
+        if (missing || out_of_attempts) {
+            return false;
+        }
+
+        std::this_thread::sleep_for(delay);
+
+        delay = std::clamp(delay * 2, RETRY_FIRST_DELAY, RETRY_MAX_DELAY);
+    }
+}
+
+static bool rename_path(const fs::path& from, const fs::path& to, std::error_code& ec) {
+    return with_retries([&](std::error_code& result) { fs::rename(from, to, result); }, ec);
+}
+
+static bool remove_path(const fs::path& path, std::error_code& ec) {
+    return with_retries([&](std::error_code& result) { fs::remove_all(path, result); }, ec);
 }
 
 static bool probe_writable(const InstallTarget& target, std::string* error) {
@@ -513,26 +551,26 @@ static bool extract_package(const std::string& data, const std::string& key, con
 static bool swap_in(const InstallTarget& target, const fs::path& staged, std::string* error) {
     const fs::path old = with_suffix(target.path, ".old");
 
-    remove_path(old);
-
     std::error_code ec;
 
-    fs::rename(target.path, old, ec);
+    if (!remove_path(old, ec)) {
+        *error = fmt::format("couldn't remove the previous backup: {}", ec.message());
 
-    if (ec) {
+        return false;
+    }
+
+    if (!rename_path(target.path, old, ec)) {
         *error = fmt::format("couldn't move the current version aside: {}", ec.message());
 
         return false;
     }
 
-    fs::rename(staged, target.path, ec);
-
-    if (ec) {
+    if (!rename_path(staged, target.path, ec)) {
         *error = fmt::format("couldn't move the new version into place: {}", ec.message());
 
         std::error_code restore_ec;
 
-        fs::rename(old, target.path, restore_ec);
+        rename_path(old, target.path, restore_ec);
 
         return false;
     }
@@ -759,29 +797,29 @@ bool restore_backup(fs::path* executable, std::string* error) {
         return false;
     }
 
-    remove_path(current);
+    if (!remove_path(current, ec)) {
+        *error = fmt::format("couldn't remove {}: {}", path_string(current.filename()), ec.message());
 
-    fs::rename(target.path, current, ec);
+        return false;
+    }
 
-    if (ec) {
+    if (!rename_path(target.path, current, ec)) {
         *error = fmt::format("couldn't move the current version: {}", ec.message());
 
         return false;
     }
 
-    fs::rename(backup, target.path, ec);
-
-    if (ec) {
+    if (!rename_path(backup, target.path, ec)) {
         *error = fmt::format("couldn't move the previous version: {}", ec.message());
 
         std::error_code restore_ec;
 
-        fs::rename(current, target.path, restore_ec);
+        rename_path(current, target.path, restore_ec);
 
         return false;
     }
 
-    fs::rename(current, backup, ec);
+    rename_path(current, backup, ec);
 
     *executable = relaunch_path(target);
 
