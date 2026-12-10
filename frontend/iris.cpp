@@ -754,6 +754,9 @@ bool init(Instance* iris) {
     iris->ui.show_library_saved = iris->ui.show_library;
 
     iris->updates.checker = updater::create_checker();
+    iris->updates.installer = updater::create_installer();
+
+    updater::remove_leftovers();
 
     // iris->updates.manifest.version_text = "0.21";
     // iris->updates.manifest.date = updater::current_version_date() + 3 * 86400 + 5 * 3600;
@@ -1723,6 +1726,7 @@ void destroy(Instance* iris) {
 
     library::destroy(iris);
     updater::destroy_checker(iris->updates.checker);
+    updater::destroy_installer(iris->updates.installer);
     imgui::cleanup(iris);
     audio::close(iris);
     settings::close(iris);

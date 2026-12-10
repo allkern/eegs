@@ -304,6 +304,7 @@ target_sources(iris PRIVATE
     frontend/elf.cpp
     frontend/net.cpp
     frontend/update.cpp
+    frontend/install.cpp
     frontend/slirp.cpp
     frontend/notifications.cpp
     frontend/patches.cpp

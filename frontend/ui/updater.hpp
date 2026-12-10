@@ -27,11 +27,21 @@
 
 #pragma once
 
+#include <filesystem>
+#include <string>
+
 #include "applet.hpp"
 
 namespace iris {
 
 struct Updater : Applet {
+    enum State {
+        STATE_PROMPT,
+        STATE_INSTALLING,
+        STATE_INSTALLED,
+        STATE_FAILED
+    };
+
     Updater() {
         id = "updater";
         title = "Update available";
@@ -45,8 +55,16 @@ struct Updater : Applet {
     }
 
     bool changelog_open = false;
+    State state = STATE_PROMPT;
+    std::string error;
+    std::filesystem::path executable;
 
+    void start_install();
+    void restart();
+    void render_status(float wrap_width);
+    void render_footer(float button_width, bool has_changelog);
     bool begin() override;
+    void on_open() override;
     void on_tick() override;
     void on_render() override;
 };

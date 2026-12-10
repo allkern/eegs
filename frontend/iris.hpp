@@ -365,8 +365,10 @@ struct Instance {
         bool check_on_startup = true;
         std::string skipped_version = "";
         updater::Checker* checker = nullptr;
+        updater::Installer* installer = nullptr;
         bool manual = false;
         updater::Manifest manifest;
+        std::filesystem::path relaunch;
     } updates;
 
     Applets applets;

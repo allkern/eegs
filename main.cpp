@@ -97,5 +97,11 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
 void SDL_AppQuit(void* appstate, SDL_AppResult result) {
     iris::Instance* iris = (iris::Instance*)appstate;
 
+    const std::filesystem::path relaunch = iris ? iris->updates.relaunch : std::filesystem::path();
+
     iris::destroy(iris);
+
+    if (!relaunch.empty()) {
+        iris::updater::relaunch(relaunch);
+    }
 }

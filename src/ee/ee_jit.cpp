@@ -2348,8 +2348,10 @@ static inline void i_ld(Ee* ee, const Instruction& i) {
 static inline void i_ldl(Ee* ee, const Instruction& i) {
     static const uint8_t ldl_shift[8] = { 56, 48, 40, 32, 24, 16, 8, 0 };
     static const uint64_t ldl_mask[8] = {
-        0x00ffffffffffffffULL, 0x0000ffffffffffffULL, 0x000000ffffffffffULL, 0x00000000ffffffffULL,
-        0x0000000000ffffffULL, 0x000000000000ffffULL, 0x00000000000000ffULL, 0x0000000000000000ULL
+        0x00ffffffffffffffULL, 0x0000ffffffffffffULL,
+        0x000000ffffffffffULL, 0x00000000ffffffffULL,
+        0x0000000000ffffffULL, 0x000000000000ffffULL,
+        0x00000000000000ffULL, 0x0000000000000000ULL
     };
 
     uint32_t addr = RS32 + SE3216(D_I16);
@@ -2361,8 +2363,10 @@ static inline void i_ldl(Ee* ee, const Instruction& i) {
 static inline void i_ldr(Ee* ee, const Instruction& i) {
     static const uint8_t ldr_shift[8] = { 0, 8, 16, 24, 32, 40, 48, 56 };
     static const uint64_t ldr_mask[8] = {
-        0x0000000000000000ULL, 0xff00000000000000ULL, 0xffff000000000000ULL, 0xffffff0000000000ULL,
-        0xffffffff00000000ULL, 0xffffffffff000000ULL, 0xffffffffffff0000ULL, 0xffffffffffffff00ULL
+        0x0000000000000000ULL, 0xff00000000000000ULL,
+        0xffff000000000000ULL, 0xffffff0000000000ULL,
+        0xffffffff00000000ULL, 0xffffffffff000000ULL,
+        0xffffffffffff0000ULL, 0xffffffffffffff00ULL
     };
 
     uint32_t addr = RS32 + SE3216(D_I16);

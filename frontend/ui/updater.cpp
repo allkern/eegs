@@ -287,18 +287,273 @@ bool Updater::begin() {
 
     SetNextWindowPos(GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5F, 0.5F));
 
-    return Begin(title, &open, flags);
+    const bool closable = state != STATE_INSTALLING;
+
+    return Begin(title, closable ? &open : nullptr, flags);
+}
+
+void Updater::on_open() {
+    if (state == STATE_FAILED) {
+        state = STATE_PROMPT;
+    }
 }
 
 void Updater::on_tick() {
-    if (!iris->updates.checker) {
+    updater::CheckResult check;
+
+    if (iris->updates.checker && updater::poll_check(iris->updates.checker, &check)) {
+        handle_update_result(iris, check);
+    }
+
+    updater::InstallResult install;
+
+    if (!iris->updates.installer || !updater::poll_install(iris->updates.installer, &install)) {
         return;
     }
 
-    updater::CheckResult result;
+    if (install.ok) {
+        iris_info(&iris->log.updater, "Installed Iris {}, restart to finish updating", iris->updates.manifest.version_text);
 
-    if (updater::poll_check(iris->updates.checker, &result)) {
-        handle_update_result(iris, result);
+        executable = install.executable;
+        state = STATE_INSTALLED;
+
+        show();
+
+        return;
+    }
+
+    if (install.cancelled) {
+        iris_info(&iris->log.updater, "Update cancelled");
+
+        state = STATE_PROMPT;
+
+        return;
+    }
+
+    iris_warning(&iris->log.updater, "Couldn't install the update: {}", install.error);
+
+    error = install.error;
+    state = STATE_FAILED;
+
+    show();
+}
+
+void Updater::start_install() {
+    const updater::Manifest& manifest = iris->updates.manifest;
+
+    if (!updater::can_install(manifest)) {
+        SDL_OpenURL(updater::release_page_url(manifest).c_str());
+
+        open = false;
+
+        return;
+    }
+
+    if (!updater::start_install(iris->updates.installer, manifest)) {
+        return;
+    }
+
+    iris_info(&iris->log.updater, "Downloading Iris {}", manifest.version_text);
+
+    state = STATE_INSTALLING;
+}
+
+void Updater::restart() {
+    iris->updates.relaunch = executable;
+
+    SDL_Event event = {};
+
+    event.type = SDL_EVENT_QUIT;
+
+    SDL_PushEvent(&event);
+}
+
+static const char* stage_text(updater::InstallStage stage) {
+    switch (stage) {
+        case updater::INSTALL_DOWNLOADING: return "Downloading the update...";
+        case updater::INSTALL_VERIFYING: return "Verifying the update...";
+        case updater::INSTALL_INSTALLING: return "Installing the update...";
+        default: return "Preparing the update...";
+    }
+}
+
+static std::string format_size(int64_t bytes) {
+    return fmt::format("{:.1f} MB", (double)bytes / (1024.0 * 1024.0));
+}
+
+static float buttons_start(float line_start, float right_edge, float button_width, int count) {
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float width = button_width * count + spacing * (count - 1);
+
+    return (std::max)(right_edge - width, line_start);
+}
+
+void Updater::render_status(float wrap_width) {
+    using namespace ImGui;
+
+    const updater::Manifest& manifest = iris->updates.manifest;
+    const bool in_game = !iris->loaded.empty() || !iris->arcade_id.empty();
+    const bool has_changelog = !manifest.changelog.empty();
+
+    switch (state) {
+        case STATE_PROMPT: {
+            TextUnformatted("Do you want to update?");
+
+            NewLine();
+
+            if (has_changelog) {
+                TextUnformatted("To see what's new, check the changelog below or visit the ");
+            } else {
+                TextUnformatted("To see what's new, visit the ");
+            }
+        } break;
+
+        case STATE_INSTALLING: {
+            updater::InstallProgress progress = updater::install_progress(iris->updates.installer);
+
+            TextUnformatted(stage_text(progress.stage));
+
+            NewLine();
+
+            TextUnformatted("You can keep using Iris while the update downloads, or visit the ");
+        } break;
+
+        case STATE_INSTALLED: {
+            Text("Iris %s has been installed.", manifest.version_text.c_str());
+
+            NewLine();
+
+            if (in_game) {
+                TextUnformatted("Restarting will close the running game, make sure to save first.");
+            } else {
+                TextUnformatted("Restart Iris to start using the new version.");
+            }
+
+            return;
+        }
+
+        case STATE_FAILED: {
+            TextUnformatted("The update couldn't be installed.");
+
+            std::string sentence = error;
+
+            if (!sentence.empty()) {
+                sentence[0] = (char)toupper((unsigned char)sentence[0]);
+            }
+
+            PushTextWrapPos(GetCursorPosX() + wrap_width);
+            TextWrapped("%s.", sentence.c_str());
+            PopTextWrapPos();
+
+            NewLine();
+
+            TextUnformatted("You can download it manually from the ");
+        } break;
+    }
+
+    SameLine(0.0F, 0.0F);
+    TextLinkOpenURL("release page", updater::release_page_url(manifest).c_str());
+    SameLine(0.0F, 0.0F);
+    TextUnformatted(".");
+}
+
+void Updater::render_footer(float button_width, bool has_changelog) {
+    using namespace ImGui;
+
+    const updater::Manifest& manifest = iris->updates.manifest;
+    const ImGuiStyle& style = GetStyle();
+
+    const float line_start = GetCursorPosX();
+    const float right_edge = line_start + GetContentRegionAvail().x;
+    const ImVec2 button_size(button_width, 0.0F);
+
+    if (state == STATE_INSTALLING) {
+        updater::InstallProgress progress = updater::install_progress(iris->updates.installer);
+
+        const bool downloading = progress.stage == updater::INSTALL_DOWNLOADING;
+        const bool known_size = progress.total > 0;
+        const float fraction = known_size ? (float)progress.received / (float)progress.total : 0.0F;
+        const float bar_width = (std::max)(right_edge - line_start - button_width - style.ItemSpacing.x, 0.0F);
+
+        std::string overlay = downloading && known_size ?
+            fmt::format("{} of {}", format_size(progress.received), format_size(progress.total)) :
+            stage_text(progress.stage);
+
+        ProgressBar(downloading ? fraction : 1.0F, ImVec2(bar_width, 0.0F), overlay.c_str());
+
+        SameLine();
+
+        BeginDisabled(!downloading);
+
+        if (Button("Cancel", button_size)) {
+            updater::cancel_install(iris->updates.installer);
+        }
+
+        EndDisabled();
+
+        return;
+    }
+
+    if (has_changelog) {
+        disclosure("Changelog", &changelog_open);
+
+        SameLine();
+    }
+
+    switch (state) {
+        case STATE_PROMPT: {
+            SetCursorPosX(buttons_start(line_start, right_edge, button_width, 3));
+
+            if (Button("Skip this version", button_size)) {
+                iris->updates.skipped_version = manifest.version_text;
+
+                open = false;
+            }
+
+            SameLine();
+
+            if (Button("Remind me later", button_size)) {
+                open = false;
+            }
+
+            SameLine();
+
+            if (Button("Update", button_size)) {
+                start_install();
+            }
+        } break;
+
+        case STATE_INSTALLED: {
+            SetCursorPosX(buttons_start(line_start, right_edge, button_width, 2));
+
+            if (Button("Restart later", button_size)) {
+                open = false;
+            }
+
+            SameLine();
+
+            if (Button("Restart now", button_size)) {
+                restart();
+            }
+        } break;
+
+        case STATE_FAILED: {
+            SetCursorPosX(buttons_start(line_start, right_edge, button_width, 2));
+
+            if (Button("Close", button_size)) {
+                state = STATE_PROMPT;
+                open = false;
+            }
+
+            SameLine();
+
+            if (Button("Retry", button_size)) {
+                start_install();
+            }
+        } break;
+
+        default: {
+        } break;
     }
 }
 
@@ -334,20 +589,9 @@ void Updater::on_render() {
 
     NewLine();
 
-    TextUnformatted("Do you want to update?");
+    const float wrap_width = CalcTextSize("To see what's new, check the changelog below or visit the release page.").x;
 
-    NewLine();
-
-    if (has_changelog) {
-        TextUnformatted("To see what's new, check the changelog below or visit the ");
-    } else {
-        TextUnformatted("To see what's new, visit the ");
-    }
-
-    SameLine(0.0F, 0.0F);
-    TextLinkOpenURL("release page", updater::release_page_url(manifest).c_str());
-    SameLine(0.0F, 0.0F);
-    TextUnformatted(".");
+    render_status(wrap_width);
 
     EndGroup();
 
@@ -379,43 +623,14 @@ void Updater::on_render() {
 
     SetCursorScreenPos(ImVec2(footer_pos.x, footer_pos.y + style.WindowPadding.y));
 
-    const float line_start = GetCursorPosX();
-    const float right_edge = line_start + GetContentRegionAvail().x;
     const float label_width = CalcTextSize("Skip this version").x + style.FramePadding.x * 2.0F;
     const float button_width = (std::max)(label_width, BUTTON_MIN_WIDTH);
-    const int button_count = 3;
-    const float buttons_width = button_width * button_count + style.ItemSpacing.x * (button_count - 1);
-    const float buttons_x = (std::max)(right_edge - buttons_width, line_start);
 
-    if (has_changelog) {
-        disclosure("Changelog", &changelog_open);
+    render_footer(button_width, has_changelog);
 
-        SameLine();
-    }
+    const bool show_changelog = has_changelog && changelog_open && state != STATE_INSTALLING;
 
-    SetCursorPosX(buttons_x);
-
-    if (Button("Skip this version", ImVec2(button_width, 0.0F))) {
-        iris->updates.skipped_version = manifest.version_text;
-
-        open = false;
-    }
-
-    SameLine();
-
-    if (Button("Remind me later", ImVec2(button_width, 0.0F))) {
-        open = false;
-    }
-
-    SameLine();
-
-    if (Button("Update", ImVec2(button_width, 0.0F))) {
-        SDL_OpenURL(updater::release_page_url(manifest).c_str());
-
-        open = false;
-    }
-
-    if (!(has_changelog && changelog_open)) {
+    if (!show_changelog) {
         return;
     }
 

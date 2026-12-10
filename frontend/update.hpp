@@ -29,6 +29,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <span>
 #include <string>
 #include <string_view>
@@ -81,7 +82,29 @@ struct CheckResult {
     std::string error;
 };
 
+enum InstallStage {
+    INSTALL_IDLE,
+    INSTALL_PREPARING,
+    INSTALL_DOWNLOADING,
+    INSTALL_VERIFYING,
+    INSTALL_INSTALLING
+};
+
+struct InstallProgress {
+    InstallStage stage = INSTALL_IDLE;
+    int64_t received = 0;
+    int64_t total = 0;
+};
+
+struct InstallResult {
+    bool ok = false;
+    bool cancelled = false;
+    std::string error;
+    std::filesystem::path executable;
+};
+
 struct Checker;
+struct Installer;
 
 Version parse_version(std::string_view text);
 int compare_versions(const Version& a, const Version& b);
@@ -103,5 +126,15 @@ void destroy_checker(Checker* checker);
 bool start_check(Checker* checker);
 bool is_checking(Checker* checker);
 bool poll_check(Checker* checker, CheckResult* result);
+bool can_install(const Manifest& manifest);
+void remove_leftovers();
+Installer* create_installer();
+void destroy_installer(Installer* installer);
+bool start_install(Installer* installer, const Manifest& manifest);
+void cancel_install(Installer* installer);
+bool is_installing(Installer* installer);
+InstallProgress install_progress(Installer* installer);
+bool poll_install(Installer* installer, InstallResult* result);
+bool relaunch(const std::filesystem::path& executable);
 
 }

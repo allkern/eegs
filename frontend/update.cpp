@@ -61,6 +61,7 @@ static constexpr const char* SIGNATURE_URL = "https://github.com/allkern/iris/re
 static constexpr const char* RELEASE_PAGE_URL = "https://github.com/allkern/iris/releases/tag/";
 static constexpr const char* COMMIT_URL = "https://github.com/allkern/iris/commit/";
 static constexpr size_t COMMIT_HASH_MAX_SIZE = 64;
+static constexpr size_t SIGNATURE_MAX_SIZE = 1024;
 
 static const std::vector <std::string_view> trusted_keys = {
     "4bdef6e411041e5b6c5e6450dbd42c0cbb2eb955d165a8e7efa769969c64baaa",
@@ -487,11 +488,17 @@ static std::string request_error(const net::DownloadResult& result, const char* 
 }
 
 bool fetch_manifest(net::Session* session, Manifest* manifest, std::string* error) {
-    net::DownloadResult data = net::download(session, MANIFEST_URL);
+    net::DownloadOptions manifest_options;
+    net::DownloadOptions signature_options;
+
+    manifest_options.max_size = MANIFEST_MAX_SIZE;
+    signature_options.max_size = SIGNATURE_MAX_SIZE;
+
+    net::DownloadResult data = net::download(session, MANIFEST_URL, manifest_options);
     net::DownloadResult signature = { 0, "", "" };
 
     if (data.status == 200 && data.error.empty()) {
-        signature = net::download(session, SIGNATURE_URL);
+        signature = net::download(session, SIGNATURE_URL, signature_options);
     }
 
     if (data.status != 200 || !data.error.empty()) {
