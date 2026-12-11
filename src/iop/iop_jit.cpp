@@ -272,7 +272,7 @@ static inline void print_disassembly(uint32_t pc, uint32_t opcode) {
     state.print_opcode = 1;
     state.addr = pc;
 
-    puts(iop::dis::disassemble(buf, opcode, &state));
+    puts(iop::dis::disassemble(buf, sizeof(buf), opcode, &state));
 }
 
 static inline void exception(Iop* iop, uint32_t cause) {
@@ -2320,7 +2320,7 @@ void compile_block(Iop* iop, Block* block) {
     //     dis.addr = block->start_pc;
 
     //     for (int i = 0; i < iop->instruction_buf_index; i++) {
-    //         iris_debug(iop, "{}", iop::dis::disassemble(buf, iop->instruction_buf[i].opcode, &dis));
+    //         iris_debug(iop, "{}", iop::dis::disassemble(buf, sizeof(buf), iop->instruction_buf[i].opcode, &dis));
     //         dis.addr += 4;
     //     }
     // }

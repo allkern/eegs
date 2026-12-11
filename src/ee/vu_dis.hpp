@@ -26,6 +26,7 @@
 */
 
 #pragma once
+#include <cstddef>
 #include <cstdint>
 
 namespace iris::vu::dis {
@@ -36,7 +37,7 @@ struct Dis {
     uint32_t addr;
 };
 
-char* disassemble_upper(char* buf, uint64_t opcode, Dis* s);
-char* disassemble_lower(char* buf, uint64_t opcode, Dis* s, int ibit);
+char* disassemble_upper(char* buf, size_t size, uint64_t opcode, Dis* s);
+char* disassemble_lower(char* buf, size_t size, uint64_t opcode, Dis* s, int ibit);
 
 }

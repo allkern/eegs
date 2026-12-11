@@ -289,8 +289,8 @@ static void show_vu_disassembly_view(Instance* iris, uint64_t* mem, size_t size)
 
             g_vu_dis_state.addr = row;
 
-            vu::dis::disassemble_upper(upper, u, &g_vu_dis_state);
-            vu::dis::disassemble_lower(lower, l, &g_vu_dis_state, u & 0x80000000);
+            vu::dis::disassemble_upper(upper, sizeof(upper), u, &g_vu_dis_state);
+            vu::dis::disassemble_lower(lower, sizeof(lower), l, &g_vu_dis_state, u & 0x80000000);
 
             if (add_padding && !compact_view) {
                 pad_right(upper, sizeof(upper), 40);
@@ -330,8 +330,8 @@ static void write_disassembly_row(FILE* file, uint64_t* mem, int row) {
 
     g_vu_dis_state.addr = row;
 
-    vu::dis::disassemble_upper(upper, u, &g_vu_dis_state);
-    vu::dis::disassemble_lower(lower, l, &g_vu_dis_state, u & 0x80000000);
+    vu::dis::disassemble_upper(upper, sizeof(upper), u, &g_vu_dis_state);
+    vu::dis::disassemble_lower(lower, sizeof(lower), l, &g_vu_dis_state, u & 0x80000000);
 
     if (add_padding && !compact_view) {
         pad_right(upper, sizeof(upper), 40);

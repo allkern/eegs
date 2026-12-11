@@ -701,7 +701,7 @@ void print_dispatch_site_words(FILE* out, const profile::DispatchSite& site) {
 
         dis.pc = site.pc + index * 4;
 
-        ee::dis::disassemble(buffer, site.words[index], &dis);
+        ee::dis::disassemble(buffer, sizeof(buffer), site.words[index], &dis);
 
         fprintf(out, "dispatch:              %s\n", buffer);
     }

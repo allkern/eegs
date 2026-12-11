@@ -274,7 +274,7 @@ static inline void print_disassembly(Ee* ee, const Instruction& i) {
     ds.print_opcode = 1;
     ds.pc = ee->pc;
 
-    puts(dis::disassemble(buf, i.opcode, &ds));
+    puts(dis::disassemble(buf, sizeof(buf), i.opcode, &ds));
 }
 
 static inline int get_segment(uint32_t virt) {
@@ -10449,7 +10449,7 @@ void compile_block(Ee* ee, Block* block) {
         ds.pc = block->start_pc;
 
         for (const auto& i : block->instructions) {
-            iris_error(ee, "  {}", dis::disassemble(buf, i.opcode, &ds));
+            iris_error(ee, "  {}", dis::disassemble(buf, sizeof(buf), i.opcode, &ds));
 
             ds.pc += 4;
         }
@@ -10482,7 +10482,7 @@ void compile_block(Ee* ee, Block* block) {
     //     iris_debug(ee, "\n <------- Guest disassembly for block at PC=0x{:08x}:", block->start_pc);
 
     //     for (const auto& i : block->instructions) {
-    //         iris_debug(ee, "{}", dis::disassemble(buf, i.opcode, &ds));
+    //         iris_debug(ee, "{}", dis::disassemble(buf, sizeof(buf), i.opcode, &ds));
 
     //         ds.pc += 4;
     //     }

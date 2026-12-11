@@ -153,7 +153,25 @@ static const char* r3000_cop0_register_names[] = {
     "r47"
 };
 
-void disassemble_secondary(char* buf, uint32_t opcode, Dis* state) {
+#define REMAINING (size - (size_t)(ptr - buf))
+
+#define SNPRINTF_L(...) \
+    snprintf(ptr, REMAINING, __VA_ARGS__)
+
+static char* advance(char* ptr, size_t remaining, int written) {
+    if (written <= 0)
+        return ptr;
+
+    if ((size_t)written < remaining)
+        return ptr + written;
+
+    if (!remaining)
+        return ptr;
+
+    return ptr + remaining - 1;
+}
+
+static void disassemble_secondary(char* buf, size_t size, uint32_t opcode, Dis* state) {
     char* ptr = buf;
 
     int sop = SOP;
@@ -162,8 +180,7 @@ void disassemble_secondary(char* buf, uint32_t opcode, Dis* state) {
         case 0:
         case 2:
         case 3:
-            sprintf(ptr,
-                "%-8s $%s, $%s, %u",
+            SNPRINTF_L("%-8s $%s, $%s, %u",
                 r3000_secondary_table[sop],
                 r3000_register_names[D],
                 r3000_register_names[T],
@@ -173,8 +190,7 @@ void disassemble_secondary(char* buf, uint32_t opcode, Dis* state) {
         case 4:
         case 6:
         case 7:
-            sprintf(ptr,
-                "%-8s $%s, $%s, $%s",
+            SNPRINTF_L("%-8s $%s, $%s, $%s",
                 r3000_secondary_table[sop],
                 r3000_register_names[D],
                 r3000_register_names[T],
@@ -182,8 +198,7 @@ void disassemble_secondary(char* buf, uint32_t opcode, Dis* state) {
             );
         break;
         case 9:
-            sprintf(ptr,
-                "%-8s $%s, $%s",
+            SNPRINTF_L("%-8s $%s, $%s",
                 r3000_secondary_table[sop],
                 r3000_register_names[S],
                 r3000_register_names[D]
@@ -191,22 +206,14 @@ void disassemble_secondary(char* buf, uint32_t opcode, Dis* state) {
         break;
         case 12:
         case 13:
-            sprintf(ptr,
-                "%-8s 0x%x",
+            SNPRINTF_L("%-8s 0x%x",
                 r3000_secondary_table[sop],
                 CMT
             );
         break;
         case 16:
-            sprintf(ptr,
-                "%-8s 0x%x",
-                r3000_cop0_table[sop],
-                CMT
-            );
-        break;
         case 18:
-            sprintf(ptr,
-                "%-8s $%s",
+            SNPRINTF_L("%-8s $%s",
                 r3000_secondary_table[sop],
                 r3000_register_names[D]
             );
@@ -214,8 +221,7 @@ void disassemble_secondary(char* buf, uint32_t opcode, Dis* state) {
         case 8:
         case 17:
         case 19:
-            sprintf(ptr,
-                "%-8s $%s",
+            SNPRINTF_L("%-8s $%s",
                 r3000_secondary_table[sop],
                 r3000_register_names[S]
             );
@@ -224,8 +230,7 @@ void disassemble_secondary(char* buf, uint32_t opcode, Dis* state) {
         case 25:
         case 26:
         case 27:
-            sprintf(ptr,
-                "%-8s $%s, $%s",
+            SNPRINTF_L("%-8s $%s, $%s",
                 r3000_secondary_table[sop],
                 r3000_register_names[S],
                 r3000_register_names[T]
@@ -241,8 +246,7 @@ void disassemble_secondary(char* buf, uint32_t opcode, Dis* state) {
         case 39:
         case 42:
         case 43:
-            sprintf(ptr,
-                "%-8s $%s, $%s, $%s",
+            SNPRINTF_L("%-8s $%s, $%s, $%s",
                 r3000_secondary_table[sop],
                 r3000_register_names[D],
                 r3000_register_names[S],
@@ -250,37 +254,42 @@ void disassemble_secondary(char* buf, uint32_t opcode, Dis* state) {
             );
         break;
         default:
-            sprintf(ptr, "<invalid>");
+            SNPRINTF_L("<invalid>");
         break;
     }
 }
 
-char* disassemble(char* buf, uint32_t opcode, Dis* state) {
+char* disassemble(char* buf, size_t size, uint32_t opcode, Dis* state) {
     char* ptr = buf;
 
-    if (state) if (state->print_address)
-        ptr += sprintf(ptr, "%08x: ", state->addr);
+    if (state && state->print_address) {
+        int written = SNPRINTF_L("%08x: ", state->addr);
 
-    if (state) if (state->print_opcode)
-        ptr += sprintf(ptr, "%08x ", opcode);
+        ptr = advance(ptr, REMAINING, written);
+    }
+
+    if (state && state->print_opcode) {
+        int written = SNPRINTF_L("%08x ", opcode);
+
+        ptr = advance(ptr, REMAINING, written);
+    }
 
     int op = OP;
 
     switch (op) {
         case 0:
-            disassemble_secondary(ptr, opcode, state);
+            disassemble_secondary(ptr, REMAINING, opcode, state);
         break;
         case 1:
-            sprintf(ptr,
-                (IMM16S >= 0) ? "%-8s $%s, 0x%04x" : "%-8s $%s, -0x%04x",
+            SNPRINTF_L((IMM16S >= 0) ? "%-8s $%s, 0x%04x" : "%-8s $%s, -0x%04x",
                 r3000_bxx_table[T],
                 r3000_register_names[S],
-                (IMM16S >= 0) ? IMM16S : ((~IMM16S) + 1)
+                ((IMM16S >= 0) ? IMM16S : ((~IMM16S) + 1)) << 2
             );
         break;
         case 2:
         case 3:
-            sprintf(ptr, "%-8s 0x%08x",
+            SNPRINTF_L("%-8s 0x%08x",
                 r3000_primary_table[op],
                 (state ? (state->addr & 0xf0000000) : 0) |
                 (IMM26 << 2)
@@ -288,21 +297,19 @@ char* disassemble(char* buf, uint32_t opcode, Dis* state) {
         break;
         case 4:
         case 5:
-            sprintf(ptr,
-                (IMM16S >= 0) ? "%-8s $%s, $%s, 0x%04x" : "%-8s $%s, $%s, -0x%04x",
+            SNPRINTF_L((IMM16S >= 0) ? "%-8s $%s, $%s, 0x%04x" : "%-8s $%s, $%s, -0x%04x",
                 r3000_primary_table[op],
                 r3000_register_names[S],
                 r3000_register_names[T],
-                (IMM16S >= 0 ? IMM16S : ~IMM16S) << 2
+                ((IMM16S >= 0) ? IMM16S : ((~IMM16S) + 1)) << 2
             );
         break;
         case 6:
         case 7:
-            sprintf(ptr,
-                (IMM16S >= 0) ? "%-8s $%s, 0x%04x" : "%-8s $%s, -0x%04x",
+            SNPRINTF_L((IMM16S >= 0) ? "%-8s $%s, 0x%04x" : "%-8s $%s, -0x%04x",
                 r3000_primary_table[op],
                 r3000_register_names[S],
-                (IMM16S >= 0) ? IMM16S : ((~IMM16S) + 1)
+                ((IMM16S >= 0) ? IMM16S : ((~IMM16S) + 1)) << 2
             );
         break;
         case 8:
@@ -312,7 +319,7 @@ char* disassemble(char* buf, uint32_t opcode, Dis* state) {
         case 12:
         case 13:
         case 14:
-            sprintf(ptr, "%-8s $%s, $%s, 0x%x",
+            SNPRINTF_L("%-8s $%s, $%s, 0x%x",
                 r3000_primary_table[op],
                 r3000_register_names[T],
                 r3000_register_names[S],
@@ -320,7 +327,7 @@ char* disassemble(char* buf, uint32_t opcode, Dis* state) {
             );
         break;
         case 15:
-            sprintf(ptr, "%-8s $%s, 0x%04x",
+            SNPRINTF_L("%-8s $%s, 0x%04x",
                 r3000_primary_table[op],
                 r3000_register_names[T],
                 IMM16
@@ -329,8 +336,7 @@ char* disassemble(char* buf, uint32_t opcode, Dis* state) {
         case 16: {
             int s = S;
 
-            sprintf(ptr,
-                s == 16 ? "%-8s" : "%-8s $%s, $Cop0_%s",
+            SNPRINTF_L(s == 16 ? "%-8s" : "%-8s $%s, $Cop0_%s",
                 r3000_cop0_table[s],
                 r3000_register_names[T],
                 r3000_cop0_register_names[D]
@@ -339,7 +345,7 @@ char* disassemble(char* buf, uint32_t opcode, Dis* state) {
 
         /* To-do: case 18 (COP2, GTE) */
         case 18:
-            sprintf(ptr, "<gte-unimplemented>");
+            SNPRINTF_L("<gte-unimplemented>");
         break;
 
         case 32:
@@ -367,7 +373,7 @@ char* disassemble(char* buf, uint32_t opcode, Dis* state) {
             if (state) if (state->hex_memory_offset)
                 fmt = "%-8s $%s, 0x%04x($%s)";
 
-            sprintf(ptr, fmt,
+            SNPRINTF_L(fmt,
                 r3000_primary_table[op],
                 r3000_register_names[T],
                 IMM16S,
@@ -375,11 +381,14 @@ char* disassemble(char* buf, uint32_t opcode, Dis* state) {
             );
         } break;
         default:
-            sprintf(ptr, "<invalid>");
+            SNPRINTF_L("<invalid>");
         break;
     }
 
     return buf;
 }
+
+#undef SNPRINTF_L
+#undef REMAINING
 
 }

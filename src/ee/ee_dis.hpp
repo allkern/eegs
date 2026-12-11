@@ -27,6 +27,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace iris::ee::dis {
@@ -38,6 +39,6 @@ struct Dis {
     uint32_t pc;
 };
 
-char* disassemble(char* buf, uint32_t opcode, Dis* dis_state);
+char* disassemble(char* buf, size_t size, uint32_t opcode, Dis* dis_state);
 
 }

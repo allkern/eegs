@@ -24,11 +24,12 @@ struct Dis {
  *         struct
  *
  *  @param buf pointer to a char buffer
+ *  @param size size of `buf` in bytes
  *  @param opcode opcode to disassemble
  *  @param state optional pointer to disassembler state struct
  *         (pass NULL if not required)
  *  @returns `buf`
  */
-char* disassemble(char* buf, uint32_t opcode, Dis* state);
+char* disassemble(char* buf, size_t size, uint32_t opcode, Dis* state);
 
 }

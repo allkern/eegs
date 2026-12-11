@@ -239,7 +239,7 @@ void show_ee_disassembly_view(Instance* iris) {
 
             char addr_str[9]; snprintf(addr_str, 9, "%08x", g_ee_dis_state.pc);
             char opcode_str[9]; snprintf(opcode_str, 9, "%08x", opcode);
-            char* disassembly = ee::dis::disassemble(buf, opcode, &g_ee_dis_state);
+            char* disassembly = ee::dis::disassemble(buf, sizeof(buf), opcode, &g_ee_dis_state);
 
             snprintf(id, 16, "##%d", row);
 
@@ -432,7 +432,7 @@ void show_iop_disassembly_view(Instance* iris) {
 
             char addr_str[9]; snprintf(addr_str, 9, "%08x", g_iop_dis_state.addr);
             char opcode_str[9]; snprintf(opcode_str, 9, "%08x", opcode);
-            char* disassembly = iop::dis::disassemble(buf, opcode, &g_iop_dis_state);
+            char* disassembly = iop::dis::disassemble(buf, sizeof(buf), opcode, &g_iop_dis_state);
 
             Text("%s ", addr_str); SameLine();
             TextDisabled("%s ", opcode_str); SameLine();
