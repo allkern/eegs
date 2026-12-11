@@ -218,7 +218,7 @@ void Symbols::on_render() {
 
             char label[64];
 
-            sprintf(label, "%llu##%d", (unsigned long long)symbol.size, index++);
+            snprintf(label, 64, "%llu##%d", (unsigned long long)symbol.size, index++);
 
             if (Selectable(label, false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick)) {
                 if (IsMouseDoubleClicked(ImGuiMouseButton_Left)) {

@@ -647,7 +647,7 @@ void show_system_settings(Instance* iris) {
 
     char buf[16];
 
-    sprintf(buf, "%dx", iris->timescale);
+    snprintf(buf, 16, "%dx", iris->timescale);
 
     if (BeginCombo("##timescale", buf)) {
         for (int i = 0; i < 9; i++) {
@@ -3119,9 +3119,9 @@ void show_shader_settings(Instance* iris) {
             char del[16];
             char id[1024];
 
-            sprintf(bypass, "%s##%d", shaders::at(iris, i)->bypass ? ICON_MS_CHECK_BOX_OUTLINE_BLANK : ICON_MS_CHECK_BOX, i);
-            sprintf(del, ICON_MS_DELETE "##%d", i);
-            sprintf(id, "%s##%d", shaders::at(iris, i)->get_id().c_str(), i);
+            snprintf(bypass, 16, "%s##%d", shaders::at(iris, i)->bypass ? ICON_MS_CHECK_BOX_OUTLINE_BLANK : ICON_MS_CHECK_BOX, i);
+            snprintf(del, 16, ICON_MS_DELETE "##%d", i);
+            snprintf(id, 1024, "%s##%d", shaders::at(iris, i)->get_id().c_str(), i);
 
             TableSetColumnIndex(0);
             if (SmallButton(del)) {

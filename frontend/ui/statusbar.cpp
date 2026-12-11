@@ -78,7 +78,7 @@ void show_status_bar(Instance* iris) {
 
         char buf[128];
 
-        sprintf(buf, "%s", emu::get_current_system_name(iris));
+        snprintf(buf, 128, "%s", emu::get_current_system_name(iris));
 
         float width = CalcTextSize(buf).x;
 

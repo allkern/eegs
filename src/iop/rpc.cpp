@@ -25,7 +25,7 @@
     SOFTWARE.
 */
 
-#include <vector>
+#include <string>
 
 #include "rpc.hpp"
 
@@ -59,39 +59,37 @@ const char* get_server(uint32_t id) {
     return "<unknown>";
 }
 
-char* decode_packet(logger::Logger* logger, size_t logger_id, iop::Iop* iop, char* buf, uint32_t* data) {
-    char* ptr = buf;
+char* decode_packet(logger::Logger* logger, size_t logger_id, iop::Iop* iop, char* buf, size_t size, uint32_t* data) {
+    std::string text;
 
     struct sif_cmd_header* hdr = (struct sif_cmd_header*)data;
 
-    // ptr += sprintf(ptr, "rpc: ");
-
     switch (hdr->cid) {
-        case 0x80000000: ptr += sprintf(ptr, "rpc: ChangeSaddr: "); break;
-        case 0x80000001: ptr += sprintf(ptr, "rpc: SetSreg: "); break;
+        case 0x80000000: text = "rpc: ChangeSaddr: "; break;
+        case 0x80000001: text = "rpc: SetSreg: "; break;
         case 0x80000002: {
             struct sif_init_pkt* init = (struct sif_init_pkt*)data;
 
-            ptr += sprintf(ptr, "rpc: Init (opt=%d)", init->header.opt);
+            text = fmt::format("rpc: Init (opt={})", init->header.opt);
         } break;
-        case 0x80000003: ptr += sprintf(ptr, "rpc: Reboot: "); break;
-        case 0x80000008: ptr += sprintf(ptr, "rpc: RequestEnd: "); break;
+        case 0x80000003: text = "rpc: Reboot: "; break;
+        case 0x80000008: text = "rpc: RequestEnd: "; break;
         case 0x80000009: {
             struct sif_rpc_bind_pkt* bind = (struct sif_rpc_bind_pkt*)data;
 
             const char* server = get_server(bind->sid);
 
-            ptr += sprintf(ptr, "rpc: Bind (%s)", server); break;
+            text = fmt::format("rpc: Bind ({})", server);
         } break;
         case 0x8000000A: {
             struct sif_rpc_call_pkt* call = (struct sif_rpc_call_pkt*)data;
 
             uint32_t sid = iop::read32(iop, call->server);
 
-            ptr += sprintf(ptr, "rpc: Call Server=%08x Func=%08x", sid, call->number);
+            text = fmt::format("rpc: Call Server={:08x} Func={:08x}", sid, call->number);
 
             if (sid == 0x01470201) {
-                ptr += sprintf(ptr, " ReadBackupRam Func=%08x SendSize=%d PktAddr=%08x",
+                text += fmt::format(" ReadBackupRam Func={:08x} SendSize={} PktAddr={:08x}",
                     call->number,
                     call->send_size,
                     call->pkt_addr
@@ -99,7 +97,7 @@ char* decode_packet(logger::Logger* logger, size_t logger_id, iop::Iop* iop, cha
             }
 
             if (sid == 0x01470200) {
-                ptr += sprintf(ptr, " WriteBackupRam Func=%08x SendSize=%d PktAddr=%08x",
+                text += fmt::format(" WriteBackupRam Func={:08x} SendSize={} PktAddr={:08x}",
                     call->number,
                     call->send_size,
                     call->pkt_addr
@@ -118,27 +116,32 @@ char* decode_packet(logger::Logger* logger, size_t logger_id, iop::Iop* iop, cha
                 switch (call->number) {
                     case 0x02000000: logger::log(logger, logger::Level::DEBUG, logger_id, "link: RPC ReceiveData"); break;
                     case 0x03004002: {
-                        std::vector <uint8_t> data(call->send_size);
+                        if (call->send_size < sizeof(MODULE_99_PACKET)) {
+                            logger::log(logger, logger::Level::DEBUG, logger_id, "link: RPC SendData with short packet ({} bytes)", call->send_size);
 
-                        for (uint32_t i = 0; i < call->send_size; i++)
-                            data[i] = iop::read8(iop, call->pkt_addr + i);
+                            break;
+                        }
 
-                        MODULE_99_PACKET* packet = (MODULE_99_PACKET*)data.data();
+                        MODULE_99_PACKET packet;
+                        uint8_t* bytes = (uint8_t*)&packet;
 
-                        logger::log(logger, logger::Level::DEBUG, logger_id, "link: RPC SendData(type={}, command={:02x})", packet->type,
-                            packet->command);
+                        for (uint32_t i = 0; i < sizeof(packet); i++) {
+                            bytes[i] = iop::read8(iop, call->pkt_addr + i);
+                        }
+
+                        logger::log(logger, logger::Level::DEBUG, logger_id, "link: RPC SendData(type={}, command={:02x})", packet.type,
+                            packet.command);
                     } break;
                     case 0x08000000: logger::log(logger, logger::Level::DEBUG, logger_id, "link: RPC CheckOnline"); break;
                     default: logger::log(logger, logger::Level::DEBUG, logger_id, "link: RPC LINK_{:08x}", call->number); break;
                 }
             }
         } break;
-        case 0x8000000C: ptr += sprintf(ptr, "rpc: GetOtherData"); break;
-        // default: ptr += sprintf(ptr, "Unknown CID %08x", hdr->cid); break;
+        case 0x8000000C: text = "rpc: GetOtherData"; break;
         default: return NULL;
     }
 
-    *ptr++ = '\0';
+    snprintf(buf, size, "%s", text.c_str());
 
     return buf;
 }

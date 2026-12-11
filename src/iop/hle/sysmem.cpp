@@ -35,6 +35,7 @@ namespace iris::iop::hle::sysmem {
     iop->sm_putchar(iop->sm_putchar_udata, c);
 
 inline constexpr auto REGISTER_PARAMS = 3;
+inline constexpr auto KPRINTF_MAX_WIDTH = 99;
 
 static uint32_t fetch_next_param(iop::Iop* iop, int* index) {
     int param = (*index)++;
@@ -93,13 +94,17 @@ int kprintf(iop::Iop* iop) {
                     case '9': {
                         digits = (digits * 10) + (c - '0');
 
+                        if (digits > KPRINTF_MAX_WIDTH) {
+                            digits = KPRINTF_MAX_WIDTH;
+                        }
+
                         goto parse;
                     } break;
 
                     case 'd': case 'u': case 'i': case 'x': case 'X':{
                         uint32_t val = fetch_next_param(iop, &param);
 
-                        char fmt_buf[8];
+                        char fmt_buf[16];
                         char* fmt = fmt_buf;
 
                         *fmt++ = '%';
@@ -109,14 +114,17 @@ int kprintf(iop::Iop* iop) {
                         }
 
                         if (digits) {
-                            fmt += sprintf(fmt, "%d", digits);
+                            size_t remaining = sizeof(fmt_buf) - (fmt - fmt_buf);
+
+                            fmt += snprintf(fmt, remaining, "%d", digits);
                         }
 
                         *fmt++ = c;
                         *fmt = '\0';
 
-                        char buf[16];
-                        sprintf(buf, fmt_buf, val);
+                        char buf[128];
+
+                        snprintf(buf, sizeof(buf), fmt_buf, val);
 
                         for (char* p = buf; *p != 0; p++) {
                             SM_PUTCHAR(*p);

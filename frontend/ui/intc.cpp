@@ -123,7 +123,7 @@ void show_ee_intc_interrupts(Instance* iris) {
 
             char label[16];
 
-            sprintf(label, "%s##s%x", status ? ICON_MS_CHECK : "", i);
+            snprintf(label, 16, "%s##s%x", status ? ICON_MS_CHECK : "", i);
 
             if (Selectable(label)) {
                 intc->stat ^= 1 << i;
@@ -131,7 +131,7 @@ void show_ee_intc_interrupts(Instance* iris) {
 
             TableSetColumnIndex(2);
 
-            sprintf(label, "%s##m%x", mask ? ICON_MS_CHECK : "", i);
+            snprintf(label, 16, "%s##m%x", mask ? ICON_MS_CHECK : "", i);
 
             if (Selectable(label)) {
                 intc->mask ^= 1 << i;
@@ -169,7 +169,7 @@ void show_ee_dmac_interrupts(Instance* iris) {
 
             char label[16];
 
-            sprintf(label, "%s##ds%x", status ? ICON_MS_CHECK : "", i);
+            snprintf(label, 16, "%s##ds%x", status ? ICON_MS_CHECK : "", i);
 
             if (Selectable(label)) {
                 dmac->stat ^= 1 << i;
@@ -177,7 +177,7 @@ void show_ee_dmac_interrupts(Instance* iris) {
 
             TableSetColumnIndex(2);
 
-            sprintf(label, "%s##dm%x", mask ? ICON_MS_CHECK : "", i);
+            snprintf(label, 16, "%s##dm%x", mask ? ICON_MS_CHECK : "", i);
 
             if (Selectable(label)) {
                 dmac->stat ^= 1 << (i + 16);
@@ -251,7 +251,7 @@ void show_iop_intc_interrupts(Instance* iris) {
 
             char label[16];
 
-            sprintf(label, "%s##s%x", status ? ICON_MS_CHECK : "", i);
+            snprintf(label, 16, "%s##s%x", status ? ICON_MS_CHECK : "", i);
 
             if (Selectable(label)) {
                 intc->stat ^= 1 << i;
@@ -259,7 +259,7 @@ void show_iop_intc_interrupts(Instance* iris) {
 
             TableSetColumnIndex(2);
 
-            sprintf(label, "%s##m%x", mask ? ICON_MS_CHECK : "", i);
+            snprintf(label, 16, "%s##m%x", mask ? ICON_MS_CHECK : "", i);
 
             if (Selectable(label)) {
                 intc->mask ^= 1 << i;

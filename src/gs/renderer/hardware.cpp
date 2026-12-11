@@ -58,7 +58,7 @@ static void load_pipeline_cache(state* ctx, const char* path) {
 
         ctx->granite_device.init_pipeline_cache(nullptr, 0, false);
     } else if (data.size()) {
-        iris_info(ctx->gs, "Loaded pipeline cache (%zu bytes)", data.size());
+        iris_info(ctx->gs, "Loaded pipeline cache ({} bytes)", data.size());
     }
 
     ctx->pipeline_cache.saved_size = data.size();

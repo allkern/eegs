@@ -189,7 +189,7 @@ static inline void show_ee_main_registers(Instance* iris) {
 
                 TableSetColumnIndex(1+(3-j));
 
-                char label[5]; sprintf(label, "##%02x", (i << 2) | j);
+                char label[5]; snprintf(label, 5, "##%02x", (i << 2) | j);
 
                 if (Selectable(label, false, ImGuiSelectableFlags_AllowOverlap)) {
                     OpenPopup("Change register value");
@@ -287,7 +287,7 @@ static inline void show_ee_cop0_registers(Instance* iris) {
 
             TableSetColumnIndex(4);
 
-            char label[8]; sprintf(label, "##e%d", (i << 2));
+            char label[8]; snprintf(label, 8, "##e%d", (i << 2));
 
             if (Selectable(label, false, ImGuiSelectableFlags_AllowOverlap)) {
                 OpenPopup("Change register value");
@@ -381,7 +381,7 @@ using namespace ImGui;
 
             TableSetColumnIndex(1);
 
-            char label1[8]; sprintf(label1, "##u%d", i);
+            char label1[8]; snprintf(label1, 8, "##u%d", i);
 
             if (Selectable(label1, false, ImGuiSelectableFlags_AllowOverlap)) {
                 OpenPopup("Change register value");
@@ -438,7 +438,7 @@ using namespace ImGui;
 
             TableSetColumnIndex(2);
 
-            char label2[8]; sprintf(label2, "##f%d", i);
+            char label2[8]; snprintf(label2, 8, "##f%d", i);
 
             if (Selectable(label2, false, ImGuiSelectableFlags_AllowOverlap)) {
                 OpenPopup("Change register value");
@@ -538,7 +538,7 @@ static inline void show_vu0_float(Instance* iris) {
 
                 TableSetColumnIndex(1+(3-j));
 
-                char label[5]; sprintf(label, "##%02x", (i << 2) | j);
+                char label[5]; snprintf(label, 5, "##%02x", (i << 2) | j);
 
                 if (Selectable(label, false, ImGuiSelectableFlags_AllowOverlap)) {
                     OpenPopup("Change register value");
@@ -653,7 +653,7 @@ static inline void show_vu0_integer(Instance* iris) {
 
             TableSetColumnIndex(4);
 
-            char label[8]; sprintf(label, "##e%d", (i << 2));
+            char label[8]; snprintf(label, 8, "##e%d", (i << 2));
 
             if (Selectable(label, false, ImGuiSelectableFlags_AllowOverlap)) {
                 OpenPopup("Change register value");
@@ -743,7 +743,7 @@ static inline void show_iop_main_registers(Instance* iris) {
             for (int x = 0; (x < 4) && (i < 32); x++) {
                 float a = (float)iop_frames[i] / 60.0f;
 
-                char id[5]; sprintf(id, "##%02u", i);
+                char id[5]; snprintf(id, 5, "##%02u", i);
 
                 TableSetColumnIndex(x);
 

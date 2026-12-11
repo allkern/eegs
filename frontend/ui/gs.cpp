@@ -406,7 +406,7 @@ void show_gs_queue(Instance* iris) {
     gs::Gs* gs = iris->ps2->gs;
 
     for (unsigned int i = 0; i < gs->vqi; i++) {
-        char buf[32]; sprintf(buf, "Vertex %d", i+1);
+        char buf[32]; snprintf(buf, 32, "Vertex %d", i+1);
 
         if (TreeNode(buf)) {
             show_gs_vertex(iris, &gs->vq[i]);
@@ -417,7 +417,7 @@ void show_gs_queue(Instance* iris) {
 
     if (TreeNode("Uninitialized")) {
         for (int i = gs->vqi; i < 4; i++) {
-            char buf[32]; sprintf(buf, "Vertex %d", i+1);
+            char buf[32]; snprintf(buf, 32, "Vertex %d", i+1);
 
             if (TreeNode(buf)) {
                 show_gs_vertex(iris, &gs->vq[i]);
@@ -508,13 +508,13 @@ void show_gs_memory(Instance* iris) {
         }
     }
 
-    sprintf(buf3, "%.1f", scale);
+    snprintf(buf3, 16, "%.1f", scale);
 
     if (BeginCombo("Scale", buf3, ImGuiComboFlags_HeightSmall)) {
         char buf4[16];
 
         for (int i = 0; i < 6; i++) {
-            sprintf(buf4, "%.1f", 1.0f + (0.5f * i));
+            snprintf(buf4, 16, "%.1f", 1.0f + (0.5f * i));
 
             if (imgui::Selectable(buf4, scale == 1.0f + (0.5f * i))) {
                 scale = 1.0f + (0.5f * i);

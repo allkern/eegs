@@ -63,7 +63,7 @@ void show_breakpoints_table(Instance* iris) {
         for (Breakpoint& b : iris->debug.breakpoints) {
             TableSetColumnIndex(0);
 
-            char buf[16]; sprintf(buf, "##d%x", i);
+            char buf[16]; snprintf(buf, 16, "##d%x", i);
 
             if (Selectable(buf, &b == selected, ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_SpanAllColumns)) {
                 selected = &b;
@@ -101,13 +101,13 @@ void show_breakpoints_table(Instance* iris) {
 
             TableSetColumnIndex(4);
 
-            sprintf(buf, b.enabled ? ICON_MS_CHECK "##%x" : "##%x", i);
+            snprintf(buf, 16, b.enabled ? ICON_MS_CHECK "##%x" : "##%x", i);
 
             if (Selectable(buf, false, 0, ImVec2(20, 0))) {
                 b.enabled = !b.enabled;
             } SameLine();
 
-            sprintf(buf, ICON_MS_DELETE "##%x", i);
+            snprintf(buf, 16, ICON_MS_DELETE "##%x", i);
 
             if (Selectable(buf, false, 0, ImVec2(20, 0))) {
                 selected = nullptr;

@@ -172,11 +172,11 @@ void MediaTool::show_memory_card_tab() {
     SetNextItemWidth(item_width);
 
     if (mcd_type == MEMCARD_TYPE_PS2) {
-        char buf[16]; sprintf(buf, "%d MB", 8 << mcd_size);
+        char buf[16]; snprintf(buf, 16, "%d MB", 8 << mcd_size);
 
         if (BeginCombo("##size", buf)) {
             for (int i = 0; i < 5; i++) {
-                sprintf(buf, "%d MB", 8 << i);
+                snprintf(buf, 16, "%d MB", 8 << i);
 
                 if (imgui::Selectable(buf, i == mcd_size)) {
                     mcd_size = i;

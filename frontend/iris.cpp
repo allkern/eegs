@@ -78,19 +78,13 @@ void add_recent(Instance* iris, std::string file, RecentType type) {
 }
 
 void update_title(Instance* iris) {
-    char buf[512];
-
-    std::string base = "";
+    std::string str = IRIS_TITLE;
 
     if (iris->loaded.size()) {
-        base = std::filesystem::path(iris->loaded).filename().string();
+        str += " | " + std::filesystem::path(iris->loaded).filename().string();
     }
 
-    sprintf(buf, base.size() ? IRIS_TITLE " | %s" : IRIS_TITLE,
-        base.c_str()
-    );
-
-    SDL_SetWindowTitle(iris->window, buf);
+    SDL_SetWindowTitle(iris->window, str.c_str());
 }
 
 void update_time(Instance* iris) {
@@ -1562,14 +1556,10 @@ static std::string profiling_timestamp() {
     SDL_GetCurrentTime(&time);
     SDL_TimeToDateTime(time, &date, true);
 
-    char buf[64];
-
-    sprintf(buf, "%04d%02d%02d-%02d%02d%02d",
+    return fmt::format("{:04d}{:02d}{:02d}-{:02d}{:02d}{:02d}",
         date.year, date.month, date.day,
         date.hour, date.minute, date.second
     );
-
-    return buf;
 }
 
 static void write_profiling_header(Instance* iris, FILE* file) {

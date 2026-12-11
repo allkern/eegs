@@ -86,7 +86,7 @@ void show_spu2_core(Instance* iris, int c) {
 
             TableSetColumnIndex(0);
 
-            char voice[9]; sprintf(voice, "Voice %d", i);
+            char voice[9]; snprintf(voice, 9, "Voice %d", i);
 
             if (Selectable(voice, i == *selected)) {
                 if (i == *selected) {

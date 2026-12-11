@@ -29,6 +29,7 @@
 #include <vector>
 #include <string>
 #include <cctype>
+#include <cstring>
 
 #include "iris.hpp"
 
@@ -205,6 +206,17 @@ void print_highlighted_vu1(Instance* iris, const char* buf) {
     NewLine();
 }
 
+static void pad_right(char* buf, size_t size, size_t width) {
+    size_t length = strlen(buf);
+
+    while ((length < width) && ((length + 1) < size)) {
+        buf[length] = ' ';
+        length++;
+    }
+
+    buf[length] = '\0';
+}
+
 static void show_vu_disassembly_view(Instance* iris, uint64_t* mem, size_t size) {
     using namespace ImGui;
 
@@ -281,13 +293,8 @@ static void show_vu_disassembly_view(Instance* iris, uint64_t* mem, size_t size)
             vu::dis::disassemble_lower(lower, l, &g_vu_dis_state, u & 0x80000000);
 
             if (add_padding && !compact_view) {
-#ifdef _WIN32
-                sprintf_s(upper, "%-40s", upper);
-                sprintf_s(lower, "%-40s", lower);
-#else
-                sprintf(upper, "%-40s", upper);
-                sprintf(lower, "%-40s", lower);
-#endif
+                pad_right(upper, sizeof(upper), 40);
+                pad_right(lower, sizeof(lower), 40);
             }
 
             print_highlighted_vu1(iris, upper);
@@ -327,13 +334,8 @@ static void write_disassembly_row(FILE* file, uint64_t* mem, int row) {
     vu::dis::disassemble_lower(lower, l, &g_vu_dis_state, u & 0x80000000);
 
     if (add_padding && !compact_view) {
-#ifdef _WIN32
-        sprintf_s(upper, "%-40s", upper);
-        sprintf_s(lower, "%-40s", lower);
-#else
-        sprintf(upper, "%-40s", upper);
-        sprintf(lower, "%-40s", lower);
-#endif
+        pad_right(upper, sizeof(upper), 40);
+        pad_right(lower, sizeof(lower), 40);
     }
 
     if (compact_view) {

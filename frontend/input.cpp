@@ -853,15 +853,11 @@ std::string get_default_screenshot_filename(Instance* iris) {
     SDL_GetCurrentTime(&t);
     SDL_TimeToDateTime(t, &dt, true);
 
-    char buf[512];
-
-    sprintf(buf, "Screenshot-%04d-%02d-%02d_%02d-%02d-%02d-%d",
-            dt.year, dt.month, dt.day,
-            dt.hour, dt.minute, dt.second,
-            iris->screenshot_counter + 1
+    std::string str = fmt::format("Screenshot-{:04d}-{:02d}-{:02d}_{:02d}-{:02d}-{:02d}-{}",
+        dt.year, dt.month, dt.day,
+        dt.hour, dt.minute, dt.second,
+        iris->screenshot_counter + 1
     );
-
-    std::string str(buf);
 
     switch (iris->screenshot_format) {
         case render::PNG: str += ".png"; break;

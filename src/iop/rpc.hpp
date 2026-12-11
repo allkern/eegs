@@ -157,6 +157,6 @@ struct sif_rpc_other_data_pkt {
     unsigned int size;
 };
 
-char* decode_packet(logger::Logger* logger, size_t logger_id, iop::Iop* iop, char* buf, uint32_t* data);
+char* decode_packet(logger::Logger* logger, size_t logger_id, iop::Iop* iop, char* buf, size_t size, uint32_t* data);
 
 }

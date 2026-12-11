@@ -334,7 +334,7 @@ void boot_file(Ps2* ps2, const char* path) {
         if (!strncmp(ptr, "rom0:OSDSYS", 12)) {
             iris_debug(ps2, "Found OSDSYS path at {:08x}", i);
 
-            sprintf(ptr, "%s", path);
+            snprintf(ptr, (uint32_t)ram::Size::_32MB - i, "%s", path);
 
             found++;
         }

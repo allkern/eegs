@@ -490,7 +490,7 @@ void MemorySearch::show_search_table() {
             char prev_value_label[64];
             char curr_value_label[64];
 
-            sprintf(addr_label, "0x%08x", m.address);
+            snprintf(addr_label, 16, "0x%08x", m.address);
             sprintf_match(m.prev_value, prev_value_label, sizeof(prev_value_label), type, display_hex);
             sprintf_match(m.curr_value, curr_value_label, sizeof(curr_value_label), type, display_hex);
 
@@ -608,7 +608,7 @@ void MemorySearch::show_address_list() {
             char prev_value_label[64];
             char curr_value_label[64];
 
-            sprintf(addr_label, "0x%08x", m.address);
+            snprintf(addr_label, 16, "0x%08x", m.address);
             sprintf_match(m.prev_value, prev_value_label, sizeof(prev_value_label), m.type, display_hex);
             sprintf_match(m.curr_value, curr_value_label, sizeof(curr_value_label), m.type, display_hex);
 

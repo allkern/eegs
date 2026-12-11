@@ -63,7 +63,7 @@ static void show_logs(Instance* iris, const std::vector <std::string>& logs, boo
 
             TableSetColumnIndex(1);
 
-            char buf[16]; sprintf(buf, "##l%d", i);
+            char buf[16]; snprintf(buf, 16, "##l%d", i);
 
             if (Selectable(buf, false, ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_SpanAllColumns)) {
                 // Do something with text

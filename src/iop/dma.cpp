@@ -996,7 +996,7 @@ void handle_sif1_transfer(Dma* dma) {
 
         char buf[128];
 
-        if (iop::rpc::decode_packet(dma->logger, dma->logger_id, dma->hw.intc->hw.iop, buf, (uint32_t*)(((uint8_t*)dma->hw.sif->sif1.data.data()) + (dma->hw.sif->sif1.read_index * 16)))) {
+        if (iop::rpc::decode_packet(dma->logger, dma->logger_id, dma->hw.intc->hw.iop, buf, sizeof(buf), (uint32_t*)(((uint8_t*)dma->hw.sif->sif1.data.data()) + (dma->hw.sif->sif1.read_index * 16)))) {
             // iris_debug(dma, "{}", buf);
         }
 

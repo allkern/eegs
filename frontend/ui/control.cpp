@@ -237,11 +237,11 @@ void show_ee_disassembly_view(Instance* iris) {
 
             char buf[128], id[16];
 
-            char addr_str[9]; sprintf(addr_str, "%08x", g_ee_dis_state.pc);
-            char opcode_str[9]; sprintf(opcode_str, "%08x", opcode);
+            char addr_str[9]; snprintf(addr_str, 9, "%08x", g_ee_dis_state.pc);
+            char opcode_str[9]; snprintf(opcode_str, 9, "%08x", opcode);
             char* disassembly = ee::dis::disassemble(buf, opcode, &g_ee_dis_state);
 
-            sprintf(id, "##%d", row);
+            snprintf(id, 16, "##%d", row);
 
             Selectable(id, false, ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_SpanAllColumns);
 
@@ -430,8 +430,8 @@ void show_iop_disassembly_view(Instance* iris) {
 
             char buf[128];
 
-            char addr_str[9]; sprintf(addr_str, "%08x", g_iop_dis_state.addr);
-            char opcode_str[9]; sprintf(opcode_str, "%08x", opcode);
+            char addr_str[9]; snprintf(addr_str, 9, "%08x", g_iop_dis_state.addr);
+            char opcode_str[9]; snprintf(opcode_str, 9, "%08x", opcode);
             char* disassembly = iop::dis::disassemble(buf, opcode, &g_iop_dis_state);
 
             Text("%s ", addr_str); SameLine();
@@ -439,7 +439,7 @@ void show_iop_disassembly_view(Instance* iris) {
 
             char id[16];
 
-            sprintf(id, "##%d", row);
+            snprintf(id, 16, "##%d", row);
 
             Selectable(id, false, ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_SpanAllColumns);
 
